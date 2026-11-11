@@ -267,11 +267,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Paid in two or three instalments, the way a versement actually works.
-        let total = due * fraction / 100;
+        // Rounded to 500 DA: a school takes 10 000, never 10 666, and a demo
+        // full of odd amounts reads as made up.
+        let round = |c: i64| c / (500 * DA) * (500 * DA);
+        let total = round(due * fraction / 100);
         let parts = if fraction >= 100 { 3 } else { 2 };
         let mut paid = 0;
         for p in 0..parts {
-            let amount = if p == parts - 1 { total - paid } else { total / parts as i64 };
+            let amount = if p == parts - 1 { total - paid } else { round(total / parts as i64) };
             if amount <= 0 {
                 continue;
             }
@@ -485,6 +488,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
     }
+
+    // A few versements this month, so the demo's month is not one where
+    // more went out than came in.
+    let mut this_month = 0;
+    for (enrollment_id, _, status, index, _) in &enrollments {
+        if *status != "active" || this_month >= 7 {
+            continue;
+        }
+        let owed = db::enrollments::summary(&pool, *enrollment_id).await?.balance_centimes;
+        if owed < 10_000 * DA {
+            continue;
+        }
+        let day = today - Duration::days((*index as i64 * 3) % (today.day0() as i64 + 1));
+        db::payments::create(
+            &pool,
+            *enrollment_id,
+            &db::payments::PaymentInput {
+                amount_centimes: 10_000 * DA,
+                paid_on: iso(day),
+                method_code: pick(&methods, *index).into(),
+                ..Default::default()
+            },
+        )
+        .await?;
+        this_month += 1;
+    }
+    println!("  {this_month} versement(s) this month");
+
+    // Booked days already past are marked done, as a school using the app
+    // would have, except two left for the "Séances non pointées" card to show.
+    let overdue = db::lessons::list_overdue(&pool, &iso(today)).await?;
+    let keep = 2;
+    let mut marked = 0;
+    for entry in overdue.iter().skip(keep) {
+        db::lessons::complete(&pool, entry.id, &Default::default()).await?;
+        marked += 1;
+    }
+    println!("  {marked} past session(s) marked done, {} left unmarked", overdue.len().min(keep));
 
     let r = db::reports::receivables(&pool).await?;
     println!(
