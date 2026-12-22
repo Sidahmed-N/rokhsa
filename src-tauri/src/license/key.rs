@@ -9,7 +9,7 @@
 //!
 //! The format, which tools/keygen/server.mjs writes and must match:
 //!
-//!     RKH1-<payload>.<signature>
+//! `RKH1-<payload>.<signature>`,
 //!
 //! both in unpadded base64url; the payload is JSON
 //! `{"pc":"ABCDE-FGHJK","school":"…","issued":"YYYY-MM-DD"}` and the
