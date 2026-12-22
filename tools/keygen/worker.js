@@ -89,7 +89,9 @@ const json = (status, value) =>
   });
 
 async function issue(request, env) {
-  const expected = String(env.KEYGEN_PASSWORD ?? "");
+  // Spaces around a password are never meant: a paste picks them up, in the
+  // page or in Cloudflare's settings, and the right password reads as wrong.
+  const expected = String(env.KEYGEN_PASSWORD ?? "").trim();
   if (expected.length < 8 || !env.LICENSE_PRIVATE_KEY) return json(500, { error: "setup" });
   if (Date.now() < lockedUntil) return json(429, { error: "locked" });
   let input;
@@ -98,7 +100,7 @@ async function issue(request, env) {
   } catch {
     return json(400, { error: "bad" });
   }
-  if (!(await samePassword(String(input.password ?? ""), expected))) {
+  if (!(await samePassword(String(input.password ?? "").trim(), expected))) {
     const now = Date.now();
     failures = failures.filter((t) => now - t < 10 * 60_000).concat(now);
     if (failures.length >= 10) lockedUntil = now + 10 * 60_000;
