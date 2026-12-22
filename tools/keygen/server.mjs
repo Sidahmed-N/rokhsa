@@ -220,6 +220,6 @@ createServer(async (req, res) => {
   } catch {
     json(res, 500, { error: "server" });
   }
-}).listen(Number(process.env.PORT) || 8081, () => {
+}).listen(Number(process.env.PORT) || 8081, "0.0.0.0", () => {
   console.log(`[keygen] ready on port ${Number(process.env.PORT) || 8081}`);
 });
