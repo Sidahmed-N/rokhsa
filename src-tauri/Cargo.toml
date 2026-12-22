@@ -1,6 +1,6 @@
 [package]
 name = "tariqi"
-version = "0.1.2"
+version = "0.1.3"
 description = "Management software for Algerian driving schools"
 authors = ["Tariqi"]
 edition = "2021"
