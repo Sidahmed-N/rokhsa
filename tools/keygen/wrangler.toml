@@ -1,0 +1,11 @@
+# Cloudflare Workers settings for the key generator (worker.js).
+# Deploy from this folder with `npx wrangler deploy`; the two secrets are set
+# once with `npx wrangler secret put LICENSE_PRIVATE_KEY` and
+# `npx wrangler secret put KEYGEN_PASSWORD`, and are never written here.
+name = "rokhsa-cles"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[observability]
+enabled = true

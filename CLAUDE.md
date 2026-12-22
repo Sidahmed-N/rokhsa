@@ -581,10 +581,17 @@ numbers are the product's. The command list is the `app_commands!` macro in `lib
 ### The lock: one activation key per PC (`src-tauri/src/license`)
 Rokhsa is sold online. On first start (before the welcome screen) the app shows the PC's number,
 `ABCDE-FGHJK` (`license::pc_code`, from Windows' MachineGuid). The school sends it with its payment;
-whoever sells types it into the **key generator** (`tools/keygen`, a small Node site on Render, behind
-a password) with the school's name, and sends back the key. The key is that number and name signed with
-Ed25519; the app holds only the public half (`license::key::PUBLIC_KEY`), so a key cannot be made, or
-moved to another PC or name, without the private one. The school's name shows on Accueil.
+whoever sells types it into the **key generator** (`tools/keygen/worker.js`, on Cloudflare Workers, behind
+a password) and sends back the key. The key is that number signed with Ed25519; the app holds only the
+public half (`license::key::PUBLIC_KEY`), so a key cannot be made, or moved to another PC, without the
+private one. **No school name** (owner, 2026-12-22): it was one more box to fill and the seller tracks
+who bought what himself. Keys made earlier with a name still read; the name is ignored.
+- **The PC number carries its own check**: 8 characters from the machine, 2 computed from those 8.
+  A number mistyped into the generator is refused there ("numéro faux"), instead of producing a key the
+  school's app then rejects. The check is computed in `key.rs` and again in `worker.js`;
+  `a_pc_number_agrees_with_the_generator` pins one shared example so the two cannot drift.
+- **Not Render** (owner, 2026-12-22): its free plan sleeps and the first key took ~50 s. Workers never
+  sleeps. Deploy from `tools/keygen` with `npx wrangler deploy`; secrets via `npx wrangler secret put`.
 - **The private key is `%USERPROFILE%\.tauri\rokhsa-license.key` on the owner's PC and the
   `LICENSE_PRIVATE_KEY` setting of the generator, and nowhere else. Never commit it** (`*.key` is
   gitignored; the repository is public). Unlike the updater key, losing it is recoverable: a new pair and
@@ -598,7 +605,7 @@ moved to another PC or name, without the private one. The school's name shows on
 - **Locked is read-only, never hidden**: everything can be viewed and backed up. Every command that
   writes calls `state.require_unlocked()?` first — **a new writing command must too.**
 - The key format is written in two places that must agree: `key.rs` (reads) and
-  `tools/keygen/server.mjs` (writes). Every key made is a line in the generator's log.
+  `tools/keygen/worker.js` (writes). Every key made is a line in the Worker's logs.
 
 ### The WebView runs in French (`--lang=fr`)
 The browser's own date and time boxes take their format from the WebView's language, which is

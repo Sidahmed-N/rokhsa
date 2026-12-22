@@ -2,10 +2,9 @@
 //!
 //! A school buys the app online. On first start it shows the PC's number
 //! (`pc_code`); the school sends it with the payment and receives a key made
-//! for that PC and that school's name (see `key`). The key unlocks this PC
-//! only: given to another school it does nothing, and the buyer's name shows
-//! in the app. After that the app opens normally on that PC forever: updates,
-//! restarts and power cuts never ask again. A reinstalled Windows is another
+//! for that PC (see `key`). The key unlocks this PC only: given to another
+//! school it does nothing. After that the app opens normally on that PC
+//! forever: updates, restarts and power cuts never ask again. A reinstalled Windows is another
 //! PC and needs a new key.
 //!
 //! Before keys, the owner unlocked each PC with one code only he knew (the
@@ -339,11 +338,11 @@ mod tests {
         let dir = temp_dir("other-pc");
         let seller = key::tests::seller();
         // Whatever its signature, a key naming another PC is refused.
-        let foreign = key::tests::issue(&seller, "ZZZZZ-ZZZZZ", "Ailleurs");
+        let foreign = key::tests::issue(&seller, &key::pc_number("another PC"));
         std::fs::write(dir.join(LICENSE_FILE), foreign).unwrap();
         assert!(license(&dir).is_none());
         // Signed by anyone but the seller, refused before the PC is looked at.
-        assert!(activate(&dir, &key::tests::issue(&seller, &pc_code(), "X")).is_err());
+        assert!(activate(&dir, &key::tests::issue(&seller, &pc_code())).is_err());
     }
 
     #[test]

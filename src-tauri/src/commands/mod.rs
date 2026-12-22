@@ -43,9 +43,6 @@ pub struct LicenseStatus {
     pub unlocked: bool,
     /// This PC's number, which the school sends to get its key.
     pub pc_code: String,
-    /// Who the key was sold to, shown in the app. `None` on a PC unlocked
-    /// by the old code, which named nobody.
-    pub school: Option<String>,
 }
 
 fn license_status_of(state: &AppState) -> LicenseStatus {
@@ -53,7 +50,6 @@ fn license_status_of(state: &AppState) -> LicenseStatus {
         required: crate::license::required(),
         unlocked: state.unlocked.load(Ordering::SeqCst),
         pc_code: crate::license::pc_code(),
-        school: crate::license::license(&state.data_dir).map(|l| l.school),
     }
 }
 

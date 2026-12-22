@@ -1,115 +1,122 @@
 // Rokhsa key generator: the page the seller uses to make activation keys.
 //
 // A school sends its PC number (shown on the app's activation screen) with
-// its payment; the seller types it here with the school's name and sends back
-// the key. The key is that number and name signed with the seller's private
-// Ed25519 key; the app checks it against the public half
-// (src-tauri/src/license/key.rs — the format there and here must match).
+// its payment; the seller types it here and sends back the key. The key is
+// that number signed with the seller's private Ed25519 key; the app checks it
+// against the public half (src-tauri/src/license/key.rs — the format there and
+// here must match).
 //
-// No dependencies: Node's own http and crypto.
+// Runs on Cloudflare Workers (wrangler.toml): it never sleeps, so a key comes
+// back at once. No dependencies: the Web Crypto API only.
 //
-// Settings, from the environment (on Render: the service's Environment tab):
+// Secrets (`npx wrangler secret put <NAME>`, or the Worker's Settings page):
 //   LICENSE_PRIVATE_KEY  the private key: the one line in
 //                        %USERPROFILE%\.tauri\rokhsa-license.key on the owner's PC
 //   KEYGEN_PASSWORD      the password whoever makes keys types on the page
-//   PORT                 set by the host
 //
-// Every key made is written to the log (date, PC number, school), so the owner
-// can see on the host's dashboard how many were given and to whom.
-
-import { createHash, createPrivateKey, createPublicKey, sign, timingSafeEqual } from "node:crypto";
-import { createServer } from "node:http";
+// Every key made is written to the log (date, PC number): Workers → rokhsa-cles
+// → Logs.
 
 // The public half the app holds. A private key that does not match it would
-// make keys that no copy of the app accepts, so the server refuses to start.
+// make keys no copy of the app accepts, so nothing is signed with one.
 const PUBLIC_KEY = "RJLRLJGgD4Da7THmDGbTq8dChDocbyMxAuqdGi5jTX4=";
 
-const privateB64 = (process.env.LICENSE_PRIVATE_KEY ?? "").trim();
-const password = process.env.KEYGEN_PASSWORD ?? "";
-if (!privateB64 || password.length < 8) {
-  console.error("Set LICENSE_PRIVATE_KEY, and KEYGEN_PASSWORD (8 characters or more).");
-  process.exit(1);
-}
-const privateKey = createPrivateKey({
-  key: Buffer.from(privateB64, "base64"),
-  format: "der",
-  type: "pkcs8",
-});
-const publicRaw = createPublicKey(privateKey).export({ format: "der", type: "spki" }).subarray(12);
-if (publicRaw.toString("base64") !== PUBLIC_KEY) {
-  console.error("LICENSE_PRIVATE_KEY is not the key the app checks against.");
-  process.exit(1);
-}
+const encoder = new TextEncoder();
+const sha256 = async (text) => new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
 
-const digest = (s) => createHash("sha256").update(s).digest();
-const passwordHash = digest(password);
+const base64url = (bytes) =>
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 // The same rules as normalize_pc in key.rs: what a number read over the phone
-// picks up is forgiven, anything else is refused.
+// picks up is forgiven; a number whose last two characters do not match the
+// first eight was typed wrong, and is refused before any key is made.
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-function normalizePc(raw) {
+
+async function check(firstEight) {
+  const hash = await sha256(`rokhsa-pc-check:${firstEight}`);
+  const bits = (hash[0] << 2) | (hash[1] >> 6);
+  return ALPHABET[bits >> 5] + ALPHABET[bits & 31];
+}
+
+export async function normalizePc(raw) {
   const digits = [...String(raw)]
     .filter((c) => !/\s/.test(c) && c !== "-")
     .map((c) => c.toUpperCase())
     .map((c) => (c === "O" ? "0" : c === "I" || c === "L" ? "1" : c))
     .join("");
   if (digits.length !== 10 || ![...digits].every((c) => ALPHABET.includes(c))) return null;
+  if (digits.slice(8) !== (await check(digits.slice(0, 8)))) return null;
   return `${digits.slice(0, 5)}-${digits.slice(5)}`;
 }
 
-function makeKey(pc, school) {
-  const issued = new Date().toISOString().slice(0, 10);
-  const payload = Buffer.from(JSON.stringify({ pc, school, issued }), "utf8");
-  const signature = sign(null, payload, privateKey);
-  return `RKH1-${payload.toString("base64url")}.${signature.toString("base64url")}`;
+// The private key, imported once per Worker instance and checked against the
+// app's public key.
+let signer;
+async function privateKey(env) {
+  if (signer) return signer;
+  const der = Uint8Array.from(atob(String(env.LICENSE_PRIVATE_KEY ?? "").trim()), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "Ed25519" }, true, ["sign"]);
+  const { x } = await crypto.subtle.exportKey("jwk", key);
+  const publicB64 = btoa(atob(x.replace(/-/g, "+").replace(/_/g, "/")));
+  if (publicB64 !== PUBLIC_KEY) throw new Error("LICENSE_PRIVATE_KEY is not the key the app checks against.");
+  signer = key;
+  return key;
 }
 
-// Wrong passwords: one second's wait each, and after ten in ten minutes the
-// page refuses everyone for ten minutes. Guessing is then hopeless, and the
-// worst a stranger can do is make the seller wait.
+async function makeKey(env, pc) {
+  const issued = new Date().toISOString().slice(0, 10);
+  const payload = encoder.encode(JSON.stringify({ pc, issued }));
+  const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", await privateKey(env), payload));
+  return `RKH1-${base64url(payload)}.${base64url(signature)}`;
+}
+
+// Wrong passwords: one second's wait each, and after ten in ten minutes this
+// instance refuses everyone for ten minutes. Guessing is then hopeless.
 let failures = [];
 let lockedUntil = 0;
 
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    let body = "";
-    req.on("data", (chunk) => {
-      body += chunk;
-      if (body.length > 10_000) reject(new Error("too large"));
-    });
-    req.on("end", () => resolve(body));
-    req.on("error", reject);
+async function samePassword(given, expected) {
+  const [a, b] = await Promise.all([sha256(given), sha256(expected)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+const json = (status, value) =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
   });
-}
 
-function json(res, status, value) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
-  res.end(JSON.stringify(value));
-}
-
-async function issue(req, res) {
-  if (Date.now() < lockedUntil) return json(res, 429, { error: "locked" });
+async function issue(request, env) {
+  const expected = String(env.KEYGEN_PASSWORD ?? "");
+  if (expected.length < 8 || !env.LICENSE_PRIVATE_KEY) return json(500, { error: "setup" });
+  if (Date.now() < lockedUntil) return json(429, { error: "locked" });
   let input;
   try {
-    input = JSON.parse(await readBody(req));
+    input = JSON.parse((await request.text()).slice(0, 10_000));
   } catch {
-    return json(res, 400, { error: "bad" });
+    return json(400, { error: "bad" });
   }
-  if (!timingSafeEqual(digest(String(input.password ?? "")), passwordHash)) {
+  if (!(await samePassword(String(input.password ?? ""), expected))) {
     const now = Date.now();
     failures = failures.filter((t) => now - t < 10 * 60_000).concat(now);
     if (failures.length >= 10) lockedUntil = now + 10 * 60_000;
     await new Promise((r) => setTimeout(r, 1000));
-    return json(res, 401, { error: "password" });
+    return json(401, { error: "password" });
   }
-  const pc = normalizePc(input.pc ?? "");
-  if (!pc) return json(res, 400, { error: "pc" });
-  const school = String(input.school ?? "").trim().replace(/\s+/g, " ");
-  if (!school || school.length > 80) return json(res, 400, { error: "school" });
+  const pc = await normalizePc(input.pc ?? "");
+  if (!pc) return json(400, { error: "pc" });
 
-  const key = makeKey(pc, school);
-  console.log(`[key] ${new Date().toISOString()} pc=${pc} school=${JSON.stringify(school)}`);
-  return json(res, 200, { key, pc, school });
+  let key;
+  try {
+    key = await makeKey(env, pc);
+  } catch (e) {
+    console.error(String(e));
+    return json(500, { error: "setup" });
+  }
+  console.log(`[key] ${new Date().toISOString()} pc=${pc}`);
+  return json(200, { key, pc });
 }
 
 const PAGE = `<!doctype html>
@@ -139,7 +146,7 @@ const PAGE = `<!doctype html>
   .error { color:var(--bad); font-size:14px; margin:12px 0 0; }
   .result { margin-top:16px; display:none; }
   .result h2 { font-size:15px; margin:0 0 4px; color:var(--ok); }
-  .who { font-size:13px; color:var(--muted); margin:0 0 10px; }
+  .who { font:13px ui-monospace, Consolas, monospace; color:var(--muted); margin:0 0 10px; }
   textarea { width:100%; height:120px; border:1px solid var(--line); border-radius:9px; padding:10px; font:12px/1.4 ui-monospace, Consolas, monospace; word-break:break-all; resize:none; }
   .secondary { background:#fff; color:var(--brand); border:1px solid var(--brand); margin-top:10px; }
 </style>
@@ -153,8 +160,6 @@ const PAGE = `<!doctype html>
     <input id="password" type="password" autocomplete="current-password" required>
     <label for="pc">Numéro du PC du client <span class="ar">رقم حاسوب الزبون</span></label>
     <input id="pc" placeholder="ABCDE-FGHJK" autocomplete="off" spellcheck="false" required>
-    <label for="school">Nom de l'auto-école <span class="ar">اسم المدرسة</span></label>
-    <input id="school" maxlength="80" autocomplete="off" required>
     <p class="error" id="error" hidden></p>
     <button id="go" type="submit">Créer la clé · إنشاء المفتاح</button>
   </form>
@@ -170,8 +175,8 @@ const PAGE = `<!doctype html>
   const messages = {
     password: "Mot de passe incorrect. · كلمة السر خاطئة.",
     locked: "Trop d'essais. Réessayez dans 10 minutes. · محاولات كثيرة، أعد بعد 10 دقائق.",
-    pc: "Numéro de PC incorrect : 10 lettres et chiffres, comme ABCDE-FGHJK. · رقم الحاسوب غير صحيح.",
-    school: "Écrivez le nom de l'auto-école. · اكتب اسم المدرسة.",
+    pc: "Ce numéro de PC est faux : une lettre ou un chiffre a été mal recopié. Redemandez-le au client. · رقم الحاسوب خاطئ: حرف أو رقم نُقل بشكل غير صحيح. اطلبه من الزبون مرة أخرى.",
+    setup: "Le générateur est mal configuré. · المولد غير مضبوط.",
   };
   $("form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -182,11 +187,11 @@ const PAGE = `<!doctype html>
       const res = await fetch("/api/key", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: $("password").value, pc: $("pc").value, school: $("school").value }),
+        body: JSON.stringify({ password: $("password").value, pc: $("pc").value }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(messages[data.error] || "Erreur. Réessayez. · خطأ، أعد المحاولة.");
-      $("who").textContent = data.pc + " — " + data.school;
+      $("who").textContent = data.pc;
       $("key").value = data.key;
       $("result").style.display = "block";
     } catch (err) {
@@ -205,21 +210,19 @@ const PAGE = `<!doctype html>
 </body>
 </html>`;
 
-createServer(async (req, res) => {
-  try {
-    if (req.method === "POST" && req.url === "/api/key") return await issue(req, res);
-    if (req.method === "GET" && (req.url === "/" || req.url?.startsWith("/?"))) {
-      res.writeHead(200, {
-        "Content-Type": "text/html; charset=utf-8",
-        "X-Frame-Options": "DENY",
-        "Cache-Control": "no-store",
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname === "/api/key") return issue(request, env);
+    if (request.method === "GET" && url.pathname === "/") {
+      return new Response(PAGE, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "X-Frame-Options": "DENY",
+          "Cache-Control": "no-store",
+        },
       });
-      return res.end(PAGE);
     }
-    res.writeHead(404).end();
-  } catch {
-    json(res, 500, { error: "server" });
-  }
-}).listen(Number(process.env.PORT) || 8081, "0.0.0.0", () => {
-  console.log(`[keygen] ready on port ${Number(process.env.PORT) || 8081}`);
-});
+    return new Response("Not found", { status: 404 });
+  },
+};

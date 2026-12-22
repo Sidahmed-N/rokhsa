@@ -12,8 +12,6 @@ export interface LicenseStatus {
   unlocked: boolean;
   /** This PC's number, which the school sends to get its key. */
   pcCode: string;
-  /** Who the key was sold to; null on a PC unlocked by the old code. */
-  school: string | null;
 }
 
 export const licenseStatus = () => call<LicenseStatus>("license_status");

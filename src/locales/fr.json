@@ -586,8 +586,7 @@
     "keyLabel": "Clé d’activation",
     "keyPlaceholder": "Collez la clé ici",
     "invalidKey": "Cette clé n’est pas valide. Vérifiez qu’elle a été copiée en entier.",
-    "otherPc": "Cette clé a été faite pour un autre PC. Envoyez le numéro de ce PC pour en recevoir une.",
-    "licensedTo": "Licence :"
+    "otherPc": "Cette clé a été faite pour un autre PC. Envoyez le numéro de ce PC pour en recevoir une."
   },
   "demo": {
     "title": "Version de démonstration",

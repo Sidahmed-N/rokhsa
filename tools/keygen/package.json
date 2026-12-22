@@ -1,8 +1,10 @@
 {
   "name": "rokhsa-keygen",
   "private": true,
-  "description": "Makes Rokhsa activation keys. See server.mjs.",
+  "description": "Makes Rokhsa activation keys, on Cloudflare Workers. See worker.js.",
   "type": "module",
-  "engines": { "node": ">=20" },
-  "scripts": { "start": "node server.mjs" }
+  "scripts": {
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy"
+  }
 }
