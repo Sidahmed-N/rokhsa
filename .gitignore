@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-ssr/
+dist-demo/
 *.local
 
 # Rust / Tauri (added when the desktop shell lands)

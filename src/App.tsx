@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import ClockWarning from "@/components/ClockWarning";
+import DemoBanner from "@/components/DemoBanner";
 import RestoreNotice from "@/components/RestoreNotice";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import Logo from "@/components/Logo";
@@ -37,7 +38,7 @@ import BackupPage from "@/features/backup/BackupPage";
 import UpdateBanner from "@/features/updates/UpdateBanner";
 import { ActivationScreen, ReadOnlyBanner } from "@/features/license/Activation";
 import { licenseStatus, type LicenseStatus } from "@/lib/license";
-import { isDesktop } from "@/lib/tauri";
+import { isDesktop, IS_DEMO } from "@/lib/tauri";
 
 /**
  * Whether the rail is collapsed, remembered per device.
@@ -153,10 +154,16 @@ export default function App() {
         { to: "/cash-flow", labelKey: "nav.cashFlow", Icon: Receipt },
       ],
     },
-    {
-      labelKey: "nav.groupSystem",
-      items: [{ to: "/backup", labelKey: "nav.backup", Icon: HardDrive }],
-    },
+    // Not in the online demo: a copy there is thrown away within the hour,
+    // and its backup commands are refused (src-tauri/src/demo.rs).
+    ...(IS_DEMO
+      ? []
+      : [
+          {
+            labelKey: "nav.groupSystem",
+            items: [{ to: "/backup", labelKey: "nav.backup", Icon: HardDrive }],
+          },
+        ]),
   ] as const;
 
   if (license === null) return null;
@@ -329,7 +336,7 @@ export default function App() {
             an improvement. The shell fills the window; the page decides. */}
         <main className="w-full px-8 py-7">
           {locked && <ReadOnlyBanner onUnlock={() => setReadOnly(false)} />}
-          <UpdateBanner />
+          {IS_DEMO ? <DemoBanner /> : <UpdateBanner />}
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/calendar" element={<CalendarPage />} />
@@ -338,7 +345,7 @@ export default function App() {
           <Route path="/exams" element={<ExamsPage />} />
             <Route path="/receivables" element={<ReceivablesPage />} />
             <Route path="/cash-flow" element={<CashFlowPage />} />
-            <Route path="/backup" element={<BackupPage />} />
+            {!IS_DEMO && <Route path="/backup" element={<BackupPage />} />}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

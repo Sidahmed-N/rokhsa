@@ -1,0 +1,14 @@
+# Never sent to a build: the unlock hash and signing keys stay on the owner's PC.
+src-tauri/unlock.hash
+src-tauri/retired.hash
+*.key
+*.pem
+# Built or machine-local, rebuilt inside the image.
+node_modules
+dist
+dist-demo
+src-tauri/target
+src-tauri/.cargo
+*.db
+*.db-*
+.git

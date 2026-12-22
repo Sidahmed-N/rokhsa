@@ -565,6 +565,19 @@ also copied to the Desktop) carries the offline WebView2 installer, because a ne
 no internet and "lite" Windows copies sold locally can strip WebView2 out. Both install WebView2
 only when it is missing. Do not make the offline one the default: every update would then be 210 MB.
 
+### The online demo (`Dockerfile`, `src-tauri/src/demo.rs`)
+A website for the sales partner to show the app without installing it. **It runs the real commands**:
+`demo_server` builds one headless Tauri app per visitor with Tauri's mock runtime and passes each
+`POST /api/<command>` to it, and `src/lib/tauri.ts` sends commands there when built with
+`npm run build:demo` (`IS_DEMO`). Never re-implement a command for the demo: the point is that its
+numbers are the product's. The command list is the `app_commands!` macro in `lib.rs`, shared by both.
+- Each visitor gets a copy of a demo school that `seed` fills each day; a copy idle for an hour is
+  deleted. No unlock code, no Sauvegarde, no updates. `demo::REFUSED` blocks the commands that read or
+  write the server's disk (`backup_to`, `stage_restore`, …) — **a new command that takes a path goes
+  there too.**
+- Built only with `--features demo`; the installer carries none of it. Run it locally with
+  `npm run build:demo`, then `cargo run --features demo --bin demo_server` with `ROKHSA_DIST=../dist-demo`.
+
 ### The one-code lock (`src-tauri/src/license`)
 The owner installs every copy himself and types one code, known only to him, the first time the
 app starts on a PC (before the welcome screen). It is asked **once per PC**: updates, restarts and

@@ -50,6 +50,19 @@ argon2 = "0.5.3"
 # Only for the random salt in src/bin/unlock_hash.rs and the tests.
 password-hash = { version = "0.5.0", features = ["getrandom"] }
 
+# The online demo (src/demo.rs, src/bin/demo_server.rs): the same commands,
+# served over HTTP to a browser. Off by default, so the installer carries
+# none of it: `cargo build --release --features demo --bin demo_server`.
+axum = { version = "0.8", optional = true }
+tower-http = { version = "0.6", features = ["fs"], optional = true }
+
+[features]
+demo = ["tauri/test", "tokio/net", "tokio/sync", "tokio/process", "dep:axum", "dep:tower-http"]
+
+[[bin]]
+name = "demo_server"
+required-features = ["demo"]
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # Integration tests in tests/ link the library but not its dependencies, so

@@ -6,6 +6,7 @@ import Logo from "@/components/Logo";
 import { Num } from "@/components/Num";
 import Button from "@/components/ui/Button";
 import i18next, { LANGUAGE_DIRECTION, setLanguage, type Language } from "@/i18n";
+import { IS_DEMO } from "@/lib/tauri";
 
 /**
  * First launch: pick a language, then a one-minute tour of the sidebar.
@@ -61,7 +62,8 @@ const STEPS: readonly Step[] = [
   { target: "nav.groupMoney", route: "/receivables", titleKey: "nav.groupMoney", textKey: "tour.step.money" },
   { target: "/backup", route: "/backup", titleKey: "nav.backup", textKey: "tour.step.backup" },
   { target: "help", route: null, titleKey: "tour.replay", textKey: "tour.step.help" },
-];
+  // The online demo has no Sauvegarde: a copy there lives an hour.
+].filter((step) => !(IS_DEMO && step.target === "/backup"));
 
 export default function Onboarding({
   phase,

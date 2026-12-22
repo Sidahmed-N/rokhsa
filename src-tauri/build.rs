@@ -35,10 +35,16 @@ fn unlock_hash() {
     let hash = from_env("ROKHSA_UNLOCK_HASH").or_else(|| from_file("unlock.hash"));
     match &hash {
         Some(hash) => println!("cargo:rustc-env=ROKHSA_UNLOCK_HASH={hash}"),
-        None if std::env::var("PROFILE").as_deref() == Ok("release") => panic!(
-            "No unlock hash: set ROKHSA_UNLOCK_HASH or create src-tauri/unlock.hash. \
-             A release without it would ship with no lock."
-        ),
+        // The online demo has no lock: it runs on a server, not a school PC,
+        // and every visitor's data is thrown away within the hour.
+        None if std::env::var("PROFILE").as_deref() == Ok("release")
+            && std::env::var_os("CARGO_FEATURE_DEMO").is_none() =>
+        {
+            panic!(
+                "No unlock hash: set ROKHSA_UNLOCK_HASH or create src-tauri/unlock.hash. \
+                 A release without it would ship with no lock."
+            )
+        }
         None => {}
     }
 

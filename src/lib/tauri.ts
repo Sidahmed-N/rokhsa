@@ -12,13 +12,20 @@
 import { invoke } from "@tauri-apps/api/core";
 
 /**
- * True when running inside the desktop shell.
+ * True in the online demo (`npm run build:demo`): the screens in a browser,
+ * talking to the same Rust commands on a server. See src-tauri/src/demo.rs.
+ */
+export const IS_DEMO = import.meta.env.VITE_DEMO === "1";
+
+/**
+ * True when there is a Rust side to talk to: inside the desktop shell, or in
+ * the online demo.
  *
  * Tauri injects `__TAURI_INTERNALS__` into the window before any app code
  * runs, so this is reliable at module scope as well as in a component.
  */
 export function isDesktop(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  return IS_DEMO || (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
 }
 
 /** Raised when a command is called in a browser, where there is no Rust side. */
@@ -37,8 +44,26 @@ export class NotInDesktopError extends Error {
  * one thing the architecture is trying to prevent.
  */
 export async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (IS_DEMO) return callDemo<T>(command, args);
   if (!isDesktop()) throw new NotInDesktopError(command);
   return invoke<T>(command, args);
+}
+
+/**
+ * The demo's transport: the same command and arguments, over HTTP. A failure
+ * is the command's own `{code, message}`, thrown as Tauri throws it, so the
+ * screens show the same translated message as on the desktop.
+ */
+async function callDemo<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const response = await fetch(`/api/${command}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(args ?? {}),
+    credentials: "same-origin",
+  });
+  const payload: unknown = await response.json().catch(() => ({ code: "error.internal" }));
+  if (!response.ok) throw payload;
+  return payload as T;
 }
 
 /* -------------------------------------------------------------------------

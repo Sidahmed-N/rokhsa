@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Num } from "@/components/Num";
-import { appVersion, isDesktop } from "@/lib/tauri";
+import { appVersion, isDesktop, IS_DEMO } from "@/lib/tauri";
 
 /**
  * Shows whether we are in the desktop shell and, if so, the version Rust
@@ -37,7 +37,7 @@ export default function RuntimeBadge() {
 
   return (
     <p className="mt-6 text-xs text-muted">
-      {desktop ? t("home.runtimeDesktop") : t("home.runtimeBrowser")}
+      {IS_DEMO ? t("demo.runtime") : desktop ? t("home.runtimeDesktop") : t("home.runtimeBrowser")}
       {version !== null && (
         <>
           {" · "}

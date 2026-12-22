@@ -583,5 +583,12 @@
     "readOnly": "Continuer en lecture seule",
     "readOnlyBanner": "Application non activée sur cet ordinateur : vous pouvez tout consulter et sauvegarder, mais vous ne pouvez rien ajouter ni modifier.",
     "locked": "Application non activée sur cet ordinateur : lecture seule. Demandez le code d’activation à votre fournisseur."
+  },
+  "demo": {
+    "title": "Version de démonstration",
+    "banner": "Essayez tout librement : ce que vous saisissez est effacé après une heure sans activité.",
+    "runtime": "Version de démonstration en ligne",
+    "unavailable": "Pas disponible dans la démonstration en ligne.",
+    "noSession": "La démonstration a besoin des cookies pour garder vos essais : autorisez-les puis rechargez la page."
   }
 }
