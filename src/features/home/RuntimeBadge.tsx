@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import FreeText from "@/components/FreeText";
 import { Num } from "@/components/Num";
+import { licenseStatus } from "@/lib/license";
 import { appVersion, isDesktop, IS_DEMO } from "@/lib/tauri";
 
 /**
@@ -16,6 +18,9 @@ export default function RuntimeBadge() {
   const { t } = useTranslation();
   const desktop = isDesktop();
   const [version, setVersion] = useState<string | null>(null);
+  // Who this copy was sold to, from its activation key: a school using a
+  // borrowed copy sees another school's name here.
+  const [school, setSchool] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -29,6 +34,13 @@ export default function RuntimeBadge() {
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       });
+    if (!IS_DEMO) {
+      licenseStatus()
+        .then((s) => {
+          if (!cancelled) setSchool(s.school);
+        })
+        .catch(() => undefined);
+    }
 
     return () => {
       cancelled = true;
@@ -42,6 +54,12 @@ export default function RuntimeBadge() {
         <>
           {" · "}
           {t("home.version")} <Num>{version}</Num>
+        </>
+      )}
+      {school !== null && (
+        <>
+          {" · "}
+          {t("license.licensedTo")} <FreeText>{school}</FreeText>
         </>
       )}
       {error !== null && <span className="text-owed"> · {error}</span>}

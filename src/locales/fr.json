@@ -575,14 +575,19 @@
   },
   "license": {
     "title": "Activation de Rokhsa",
-    "explain": "Entrez le code d’activation. Il n’est demandé qu’une fois sur cet ordinateur.",
-    "codeLabel": "Code d’activation",
+    "explain": "Envoyez le numéro de ce PC à votre vendeur avec votre paiement. Il vous renverra une clé d’activation à coller ci-dessous. Elle n’est demandée qu’une fois sur ce PC.",
     "unlock": "Activer",
-    "wrongCode": "Code incorrect.",
     "failed": "L’activation n’a pas pu se faire. Réessayez.",
     "readOnly": "Continuer en lecture seule",
     "readOnlyBanner": "Application non activée sur cet ordinateur : vous pouvez tout consulter et sauvegarder, mais vous ne pouvez rien ajouter ni modifier.",
-    "locked": "Application non activée sur cet ordinateur : lecture seule. Demandez le code d’activation à votre fournisseur."
+    "locked": "Application non activée sur ce PC : lecture seule. Demandez une clé d’activation à votre vendeur.",
+    "pcLabel": "Numéro de ce PC",
+    "copy": "Copier",
+    "keyLabel": "Clé d’activation",
+    "keyPlaceholder": "Collez la clé ici",
+    "invalidKey": "Cette clé n’est pas valide. Vérifiez qu’elle a été copiée en entier.",
+    "otherPc": "Cette clé a été faite pour un autre PC. Envoyez le numéro de ce PC pour en recevoir une.",
+    "licensedTo": "Licence :"
   },
   "demo": {
     "title": "Version de démonstration",

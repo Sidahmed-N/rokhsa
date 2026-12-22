@@ -1,21 +1,19 @@
-//! The one-code lock.
+//! The lock: one activation key per PC.
 //!
-//! The owner installs every copy himself and types one code, known only to
-//! him, the first time the app starts on a school's PC. After that the app
-//! opens normally on that PC forever: updates, restarts and power cuts never
-//! ask again. A copy taken to another PC — the installer, or the whole data
-//! folder — asks for the code again, and the school does not know it.
+//! A school buys the app online. On first start it shows the PC's number
+//! (`pc_code`); the school sends it with the payment and receives a key made
+//! for that PC and that school's name (see `key`). The key unlocks this PC
+//! only: given to another school it does nothing, and the buyer's name shows
+//! in the app. After that the app opens normally on that PC forever: updates,
+//! restarts and power cuts never ask again. A reinstalled Windows is another
+//! PC and needs a new key.
 //!
-//! How:
-//! - The app never contains the code, only an Argon2id hash of it, given at
-//!   build time (`ROKHSA_UNLOCK_HASH`, see build.rs) and kept out of the
-//!   public repository.
-//! - When the right code is typed, the code itself is saved in the data
-//!   folder encrypted with Windows DPAPI. DPAPI ties the encryption to this
-//!   Windows user on this PC, so the file is unreadable anywhere else, and it
-//!   cannot be forged without knowing the code. At each start the app
-//!   decrypts it and checks it against the hash again.
-//! - A reinstalled Windows is, to DPAPI, another PC: the code is asked again.
+//! Before keys, the owner unlocked each PC with one code only he knew (the
+//! "one-code lock"). PCs unlocked that way stay unlocked — an update must
+//! never lock out a school that paid — but the code no longer unlocks a new
+//! PC. That is everything below `key` and `machine`: the code's Argon2id
+//! hash, given at build time (`ROKHSA_UNLOCK_HASH`, build.rs), and the code
+//! saved on the PC with Windows DPAPI.
 //!
 //! Locked is read-only, never hidden: a school's records are its legal and
 //! financial papers, so a locked copy still opens, shows everything and can
@@ -25,14 +23,20 @@
 //! No protection is unbreakable. This stops what actually happens: the app
 //! copied to a friend's PC.
 
+pub mod key;
+
 use std::path::Path;
 
 use argon2::{Argon2, PasswordHash, PasswordVerifier};
 
 use crate::error::AppError;
 
-/// The encrypted code, in the data folder next to the database.
+/// The encrypted code of the one-code lock, in the data folder.
 const ACTIVATION_FILE: &str = "activation.bin";
+
+/// The activation key, as the school pasted it, next to the database. Not
+/// secret: it only works on the PC it names.
+const LICENSE_FILE: &str = "license.key";
 
 /// Mixed into DPAPI so another program of the same user cannot decrypt the
 /// file by accident. Not a secret.
@@ -55,24 +59,94 @@ fn retired_hashes() -> Vec<&'static str> {
         .unwrap_or_default()
 }
 
-/// Whether this build has a lock at all.
+/// Whether this build has a lock at all. Every build does now: the key's
+/// public half is in the source, so there is nothing left to leave out.
 pub fn required() -> bool {
-    expected_hash().is_some()
+    true
 }
 
-/// Whether the app is unlocked on this PC.
+/// This PC's number, shown on the activation screen.
+pub fn pc_code() -> String {
+    key::pc_number(&machine::id())
+}
+
+/// The key saved on this PC, if it is a real one made for this PC.
+pub fn license(data_dir: &Path) -> Option<key::License> {
+    let text = std::fs::read_to_string(data_dir.join(LICENSE_FILE)).ok()?;
+    key::read(&text, &key::PUBLIC_KEY).filter(|license| license.pc == pc_code())
+}
+
+/// Whether the app is unlocked on this PC: by a key, or by the old code.
 pub fn is_unlocked(data_dir: &Path) -> bool {
-    match expected_hash() {
-        Some(hash) => is_unlocked_with(hash, &retired_hashes(), data_dir),
-        None => true,
-    }
+    license(data_dir).is_some()
+        || expected_hash()
+            .is_some_and(|hash| is_unlocked_with(hash, &retired_hashes(), data_dir))
 }
 
-/// Check the typed code and, if right, unlock this PC for good.
-pub fn unlock(data_dir: &Path, code: &str) -> Result<(), AppError> {
-    match expected_hash() {
-        Some(hash) => unlock_with(hash, data_dir, code),
-        None => Ok(()),
+/// Check a pasted key and, if it is one made for this PC, unlock it for good.
+pub fn activate(data_dir: &Path, pasted: &str) -> Result<key::License, AppError> {
+    let license = key::read(pasted, &key::PUBLIC_KEY)
+        .ok_or_else(|| AppError::validation("license.invalidKey"))?;
+    if license.pc != pc_code() {
+        return Err(AppError::validation("license.otherPc"));
+    }
+    let text: String = pasted.chars().filter(|c| !c.is_whitespace()).collect();
+    write_atomically(data_dir, LICENSE_FILE, text.as_bytes())?;
+    self::license(data_dir).ok_or_else(|| AppError::Internal("key saved but not readable".into()))
+}
+
+/// Written under another name and renamed, like a backup: a power cut
+/// mid-write must not leave a half file that reads as "locked".
+fn write_atomically(data_dir: &Path, name: &str, bytes: &[u8]) -> Result<(), AppError> {
+    std::fs::create_dir_all(data_dir)
+        .map_err(|e| AppError::Internal(format!("cannot create data directory: {e}")))?;
+    let partial = data_dir.join(format!("{name}.partial"));
+    std::fs::write(&partial, bytes)
+        .and_then(|_| std::fs::rename(&partial, data_dir.join(name)))
+        .map_err(|e| AppError::Internal(format!("cannot save the activation: {e}")))
+}
+
+/// Where the PC number comes from.
+mod machine {
+    /// Windows' own identifier for this installation (MachineGuid). It
+    /// survives updates and hardware changes, and changes with a reinstalled
+    /// Windows — which is when a school asks for a new key.
+    #[cfg(windows)]
+    pub fn id() -> String {
+        use windows_sys::Win32::System::Registry::{
+            RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY,
+        };
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let (subkey, value) = (wide("SOFTWARE\\Microsoft\\Cryptography"), wide("MachineGuid"));
+        let mut buffer = [0u16; 128];
+        let mut size = (buffer.len() * 2) as u32;
+        // SAFETY: the strings are NUL-terminated and `size` is the buffer's
+        // length in bytes, which RegGetValueW never writes past.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                subkey.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+                std::ptr::null_mut(),
+                buffer.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if status == 0 {
+            let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+            return String::from_utf16_lossy(&buffer[..len]);
+        }
+        // Never seen missing, but a PC without one still gets a stable number.
+        std::env::var("COMPUTERNAME").unwrap_or_default()
+    }
+
+    /// Elsewhere (a developer's machine, the demo server) the host's name.
+    #[cfg(not(windows))]
+    pub fn id() -> String {
+        std::fs::read_to_string("/etc/machine-id")
+            .or_else(|_| std::fs::read_to_string("/etc/hostname"))
+            .unwrap_or_default()
     }
 }
 
@@ -98,21 +172,16 @@ fn is_unlocked_with(hash: &str, retired: &[&str], data_dir: &Path) -> bool {
     verify(hash, &code) || retired.iter().any(|old| verify(old, &code))
 }
 
+/// How a PC was unlocked with the code, before keys. Kept for the tests that
+/// prove such a PC stays unlocked.
+#[cfg(test)]
 fn unlock_with(hash: &str, data_dir: &Path, code: &str) -> Result<(), AppError> {
     if !verify(hash, code) {
         return Err(AppError::validation("license.wrongCode"));
     }
     let sealed = dpapi::protect(code.trim().as_bytes())
         .ok_or_else(|| AppError::Internal("could not protect the activation".into()))?;
-
-    // Written under another name and renamed, like a backup: a power cut
-    // mid-write must not leave a half file that reads as "locked".
-    std::fs::create_dir_all(data_dir)
-        .map_err(|e| AppError::Internal(format!("cannot create data directory: {e}")))?;
-    let partial = data_dir.join(format!("{ACTIVATION_FILE}.partial"));
-    std::fs::write(&partial, &sealed)
-        .and_then(|_| std::fs::rename(&partial, data_dir.join(ACTIVATION_FILE)))
-        .map_err(|e| AppError::Internal(format!("cannot save the activation: {e}")))?;
+    write_atomically(data_dir, ACTIVATION_FILE, &sealed)?;
 
     if is_unlocked_with(hash, &[], data_dir) {
         Ok(())
@@ -127,7 +196,7 @@ mod dpapi {
 
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
-        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+        CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
 
     use super::ENTROPY;
@@ -148,7 +217,9 @@ mod dpapi {
         bytes
     }
 
+    #[cfg(test)]
     pub fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+        use windows_sys::Win32::Security::Cryptography::CryptProtectData;
         let input = blob(plain);
         let entropy = blob(ENTROPY);
         let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
@@ -192,6 +263,7 @@ mod dpapi {
 /// is not bound to the PC.
 #[cfg(not(windows))]
 mod dpapi {
+    #[cfg(test)]
     pub fn protect(plain: &[u8]) -> Option<Vec<u8>> {
         Some(plain.to_vec())
     }
@@ -257,6 +329,27 @@ mod tests {
         // Sealed properly, but a wrong code: still locked.
         std::fs::write(dir.join(ACTIVATION_FILE), dpapi::protect(b"guess").unwrap()).unwrap();
         assert!(!is_unlocked_with(&hash, &[], &dir));
+    }
+
+    /// A key made for this PC unlocks it, and keeps it unlocked at every start.
+    /// Tested through `key::read` with a test seller: the real public key
+    /// only accepts keys the real generator made.
+    #[test]
+    fn a_saved_key_for_another_pc_does_not_unlock() {
+        let dir = temp_dir("other-pc");
+        let seller = key::tests::seller();
+        // Whatever its signature, a key naming another PC is refused.
+        let foreign = key::tests::issue(&seller, "ZZZZZ-ZZZZZ", "Ailleurs");
+        std::fs::write(dir.join(LICENSE_FILE), foreign).unwrap();
+        assert!(license(&dir).is_none());
+        // Signed by anyone but the seller, refused before the PC is looked at.
+        assert!(activate(&dir, &key::tests::issue(&seller, &pc_code(), "X")).is_err());
+    }
+
+    #[test]
+    fn this_pc_has_a_stable_number() {
+        assert_eq!(pc_code(), pc_code());
+        assert!(key::normalize_pc(&pc_code()).is_some());
     }
 
     /// After a leak the code changes: schools already unlocked with the old

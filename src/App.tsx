@@ -116,7 +116,7 @@ export default function App() {
   // the owner types it while installing, before the school sees the app.
   // In a browser (no Rust behind it) there is nothing to lock.
   const [license, setLicense] = useState<LicenseStatus | null>(
-    isDesktop() ? null : { required: false, unlocked: true },
+    isDesktop() ? null : { required: false, unlocked: true, pcCode: "", school: null },
   );
   const [readOnly, setReadOnly] = useState(false);
   useEffect(() => {
@@ -125,7 +125,7 @@ export default function App() {
       .then(setLicense)
       // Unknown is treated as locked: Rust refuses writes either way, and
       // the screen then says why instead of failing on every save.
-      .catch(() => setLicense({ required: true, unlocked: false }));
+      .catch(() => setLicense({ required: true, unlocked: false, pcCode: "", school: null }));
   }, []);
   const locked = license !== null && license.required && !license.unlocked;
 
@@ -170,7 +170,8 @@ export default function App() {
   if (locked && !readOnly) {
     return (
       <ActivationScreen
-        onUnlocked={() => setLicense({ required: true, unlocked: true })}
+        pcCode={license.pcCode}
+        onUnlocked={setLicense}
         onReadOnly={() => setReadOnly(true)}
       />
     );

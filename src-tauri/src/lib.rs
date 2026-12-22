@@ -35,7 +35,7 @@ macro_rules! app_commands {
             crate::commands::database_health,
             crate::commands::clock_status,
             crate::commands::license_status,
-            crate::commands::unlock_app,
+            crate::commands::activate_app,
             crate::commands::candidates::list_candidates,
             crate::commands::candidates::get_candidate,
             crate::commands::candidates::create_candidate,

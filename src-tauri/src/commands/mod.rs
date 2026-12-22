@@ -38,35 +38,40 @@ impl AppState {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LicenseStatus {
-    /// Whether this build has a lock at all (a development build may not).
+    /// Whether this build has a lock at all.
     pub required: bool,
     pub unlocked: bool,
+    /// This PC's number, which the school sends to get its key.
+    pub pc_code: String,
+    /// Who the key was sold to, shown in the app. `None` on a PC unlocked
+    /// by the old code, which named nobody.
+    pub school: Option<String>,
+}
+
+fn license_status_of(state: &AppState) -> LicenseStatus {
+    LicenseStatus {
+        required: crate::license::required(),
+        unlocked: state.unlocked.load(Ordering::SeqCst),
+        pc_code: crate::license::pc_code(),
+        school: crate::license::license(&state.data_dir).map(|l| l.school),
+    }
 }
 
 #[tauri::command]
 pub fn license_status(state: tauri::State<'_, AppState>) -> LicenseStatus {
-    LicenseStatus {
-        required: crate::license::required(),
-        unlocked: state.unlocked.load(Ordering::SeqCst),
-    }
+    license_status_of(&state)
 }
 
-/// Check the owner's code and unlock this PC for good.
+/// Check a pasted activation key and, if it was made for this PC, unlock it
+/// for good.
 #[tauri::command]
-pub async fn unlock_app(
+pub fn activate_app(
     state: tauri::State<'_, AppState>,
-    code: String,
+    key: String,
 ) -> crate::error::CommandResult<LicenseStatus> {
-    let data_dir = state.data_dir.clone();
-    // Argon2 is deliberately slow; keep it off the async workers.
-    tauri::async_runtime::spawn_blocking(move || crate::license::unlock(&data_dir, &code))
-        .await
-        .map_err(|e| crate::error::AppError::Internal(format!("unlock task failed: {e}")))??;
+    crate::license::activate(&state.data_dir, &key)?;
     state.unlocked.store(true, Ordering::SeqCst);
-    Ok(LicenseStatus {
-        required: crate::license::required(),
-        unlocked: true,
-    })
+    Ok(license_status_of(&state))
 }
 
 /// Returns the application version, for About and for a diagnostics report.

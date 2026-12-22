@@ -23,7 +23,7 @@ use crate::commands::AppState;
 /// `backup_to` writes and `stage_restore` reads wherever the caller says.
 /// The screens that use them are hidden in the demo; this is the guard.
 pub const REFUSED: &[&str] = &[
-    "unlock_app",
+    "activate_app",
     "backup_now",
     "backup_to",
     "inspect_backup",

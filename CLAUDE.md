@@ -578,22 +578,27 @@ numbers are the product's. The command list is the `app_commands!` macro in `lib
 - Built only with `--features demo`; the installer carries none of it. Run it locally with
   `npm run build:demo`, then `cargo run --features demo --bin demo_server` with `ROKHSA_DIST=../dist-demo`.
 
-### The one-code lock (`src-tauri/src/license`)
-The owner installs every copy himself and types one code, known only to him, the first time the
-app starts on a PC (before the welcome screen). It is asked **once per PC**: updates, restarts and
-power cuts never ask again; another PC, a copied data folder, or a reinstalled Windows does.
-- The app holds only an **Argon2id hash** of the code, given at build time by `build.rs` from
-  the gitignored `src-tauri/unlock.hash` (or `ROKHSA_UNLOCK_HASH`). **The code and
-  its hash never go in the repository** — it is public. A release build without a hash stops.
-- Unlocking stores the code in `activation.bin` in the data folder, encrypted with Windows DPAPI,
-  which only this Windows user on this PC can decrypt; each start decrypts and re-checks it.
-- **Locked is read-only, never hidden**: everything can be viewed and backed up. Every command
-  that writes calls `state.require_unlocked()?` first — **a new writing command must too.**
-- Changing the code (after a leak): move the old hash into `retired.hash` (gitignored), then
-  make a new one. Retired codes keep PCs they already unlocked
-  but unlock no new PC. `cargo run --bin unlock_hash` makes a hash (code on standard input);
-  `-- --check unlock.hash` says whether a code matches. Pipe from bash, not Windows PowerShell —
-  PowerShell altered the piped code once and the hash matched nothing.
+### The lock: one activation key per PC (`src-tauri/src/license`)
+Rokhsa is sold online. On first start (before the welcome screen) the app shows the PC's number,
+`ABCDE-FGHJK` (`license::pc_code`, from Windows' MachineGuid). The school sends it with its payment;
+whoever sells types it into the **key generator** (`tools/keygen`, a small Node site on Render, behind
+a password) with the school's name, and sends back the key. The key is that number and name signed with
+Ed25519; the app holds only the public half (`license::key::PUBLIC_KEY`), so a key cannot be made, or
+moved to another PC or name, without the private one. The school's name shows on Accueil.
+- **The private key is `%USERPROFILE%\.tauri\rokhsa-license.key` on the owner's PC and the
+  `LICENSE_PRIVATE_KEY` setting of the generator, and nowhere else. Never commit it** (`*.key` is
+  gitignored; the repository is public). Unlike the updater key, losing it is recoverable: a new pair and
+  an update carrying the new public key — but every key already given would have to be reissued.
+- A key is asked **once per PC**: updates, restarts and power cuts never ask again. A reinstalled Windows
+  or another PC has another number and needs a new key. The key is saved as `license.key` in the data
+  folder and checked at every start against this PC's number.
+- **PCs unlocked by the old one-code lock stay unlocked** (`activation.bin`, checked against the Argon2id
+  hash `build.rs` still takes from the gitignored `src-tauri/unlock.hash`); the code no longer unlocks a
+  new PC. A release built without that hash would lock those schools out, so build.rs still refuses it.
+- **Locked is read-only, never hidden**: everything can be viewed and backed up. Every command that
+  writes calls `state.require_unlocked()?` first — **a new writing command must too.**
+- The key format is written in two places that must agree: `key.rs` (reads) and
+  `tools/keygen/server.mjs` (writes). Every key made is a line in the generator's log.
 
 ### The WebView runs in French (`--lang=fr`)
 The browser's own date and time boxes take their format from the WebView's language, which is
