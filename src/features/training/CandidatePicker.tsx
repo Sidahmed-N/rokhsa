@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Check, Search } from "lucide-react";
 
 import { Badge } from "@/components/ui/Surface";
-import { isAppError } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import { personName } from "@/lib/names";
 import { isDesktop } from "@/lib/tauri";
 import {
@@ -75,7 +75,7 @@ export default function CandidatePicker({
       setRows(await listBookableEnrollments(debounced, { kind, examSessionId }));
       setLoadError(null);
     } catch (raw: unknown) {
-      setLoadError(isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw));
+      setLoadError(errorText(raw));
     }
   }, [debounced, kind, examSessionId, t]);
 

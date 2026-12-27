@@ -1,7 +1,7 @@
 {
   "name": "tariqi",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Offline-first management software for Algerian driving schools (auto-ecoles)",
   "type": "module",
   "scripts": {
@@ -13,7 +13,8 @@
     "check:i18n": "node scripts/check-i18n.mjs",
     "check:rtl": "node scripts/check-rtl.mjs",
     "test:money": "node --no-warnings scripts/test-money.mjs",
-    "check": "npm run typecheck && npm run check:i18n && npm run check:rtl && npm run test:money",
+    "test:dates": "node --no-warnings scripts/test-typed-date.mjs",
+    "check": "npm run typecheck && npm run check:i18n && npm run check:rtl && npm run test:money && npm run test:dates",
     "tauri": "tauri",
     "desktop": "tauri dev",
     "desktop:build": "tauri build",

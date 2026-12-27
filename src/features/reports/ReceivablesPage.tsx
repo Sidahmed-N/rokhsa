@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
-import { Wallet } from "lucide-react";
+import { Search, Wallet } from "lucide-react";
 
 import { DateText, Money, Num } from "@/components/Num";
 import Button from "@/components/ui/Button";
 import { Pager, usePaged } from "@/components/ui/Pager";
 import { Card, EmptyState, ErrorNote, PageHeader } from "@/components/ui/Surface";
-import { isAppError } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import { personName } from "@/lib/names";
 import {
   getReceivables,
@@ -37,6 +37,11 @@ export default function ReceivablesPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [onlyStale, setOnlyStale] = useState(false);
+  const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
+  /** The search the rows on screen answer, which trails what is being typed. */
+  const [shownFor, setShownFor] = useState("");
+  const latestRequest = useRef(0);
   /**
    * The row being paid.
    *
@@ -46,7 +51,15 @@ export default function ReceivablesPage() {
    */
   const [payingFor, setPayingFor] = useState<ReceivableRow | null>(null);
 
+  // Debounce so a fast typist doesn't fire a query per keystroke on a weak PC.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(query.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+
   const refresh = useCallback(async () => {
+    // A slow answer to an earlier search must not replace a newer one.
+    const request = ++latestRequest.current;
     if (!isDesktop()) {
       setError(t("candidates.needsDesktop"));
       setLoading(false);
@@ -54,14 +67,18 @@ export default function ReceivablesPage() {
     }
     setLoading(true);
     try {
-      setData(await getReceivables());
+      const result = await getReceivables(debounced);
+      if (request !== latestRequest.current) return;
+      setData(result);
+      setShownFor(debounced);
       setError(null);
     } catch (raw: unknown) {
-      setError(isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw));
+      if (request !== latestRequest.current) return;
+      setError(errorText(raw));
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
-  }, [t]);
+  }, [debounced, t]);
 
   useEffect(() => {
     void refresh();
@@ -71,8 +88,8 @@ export default function ReceivablesPage() {
     (row) => !onlyStale || (row.daysSincePayment ?? 0) >= STALE_DAYS,
   );
   // The total owed above stays a sum over EVERY debtor; only the table pages.
-  // Switching the "only stale" filter is a different list, so it starts over.
-  const { pageItems, pager } = usePaged(rows, PAGE_SIZE, onlyStale);
+  // Another search or the "only stale" filter is a different list, so it starts over.
+  const { pageItems, pager } = usePaged(rows, PAGE_SIZE, `${onlyStale}|${shownFor}`);
 
   return (
     <div>
@@ -87,10 +104,11 @@ export default function ReceivablesPage() {
             <p className="text-xs font-medium tracking-wide text-muted uppercase">
               {t("receivables.totalOwed")}
             </p>
-            <Money
-              centimes={data?.totalOwedCentimes ?? 0}
-              className="mt-1 block text-3xl font-semibold tracking-tight text-owed"
-            />
+            {/* The size on the paragraph: a `block` amount is laid out left to
+                right, so in Arabic it left its own heading. */}
+            <p className="mt-1 text-3xl font-semibold tracking-tight text-owed">
+              <Money centimes={data?.totalOwedCentimes ?? 0} />
+            </p>
           </div>
           <div className="sm:text-end">
             <p className="text-xs font-medium tracking-wide text-muted uppercase">
@@ -103,7 +121,22 @@ export default function ReceivablesPage() {
         </div>
       </Card>
 
-      <label className="mb-4 inline-flex cursor-pointer items-center gap-2 text-sm text-ink-soft">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="relative w-full max-w-md">
+          <Search
+            className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-faint"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("candidates.searchPlaceholder")}
+            aria-label={t("candidates.searchPlaceholder")}
+            className="h-9 w-full rounded-md border border-line-strong bg-surface ps-9 pe-3 text-sm shadow-card outline-none transition-colors placeholder:text-faint focus:border-brand focus:ring-2 focus:ring-brand-soft"
+          />
+        </div>
+      <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink-soft">
         <input
           type="checkbox"
           checked={onlyStale}
@@ -112,13 +145,21 @@ export default function ReceivablesPage() {
         />
         {t("receivables.onlyStale", { days: STALE_DAYS })}
       </label>
+      </div>
 
-      {loading && <p className="text-sm text-muted">{t("common.loading")}</p>}
+      {/* Only the first load: a line appearing at each search made the table jump. */}
+      {loading && !data && <p className="text-sm text-muted">{t("common.loading")}</p>}
 
       {!loading && rows.length === 0 ? (
         <EmptyState
           icon={<Wallet className="size-5" aria-hidden="true" />}
-          title={onlyStale ? t("receivables.noStale") : t("receivables.nobodyOwes")}
+          title={
+            shownFor
+              ? t("receivables.noMatches")
+              : onlyStale
+                ? t("receivables.noStale")
+                : t("receivables.nobodyOwes")
+          }
         />
       ) : (
       <Card flush className="overflow-hidden">
@@ -177,6 +218,7 @@ export default function ReceivablesPage() {
                     <Button
                       variant="primary"
                       size="sm"
+                      className="whitespace-nowrap"
                       onClick={() => setPayingFor(row)}
                     >
                       {t("payments.take")}

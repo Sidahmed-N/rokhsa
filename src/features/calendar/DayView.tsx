@@ -18,7 +18,7 @@ import { Duration, Num } from "@/components/Num";
 import Button, { IconButton } from "@/components/ui/Button";
 import DateField from "@/components/ui/DateField";
 import { Badge, Card, EmptyState, ErrorNote, type Tone } from "@/components/ui/Surface";
-import { isAppError } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import { personName } from "@/lib/names";
 import { keepOrder } from "@/lib/order";
 import { isDesktop } from "@/lib/tauri";
@@ -79,12 +79,6 @@ export default function DayView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const errorText = useCallback(
-    (raw: unknown): string =>
-      isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw),
-    [t],
-  );
-
   const refresh = useCallback(async () => {
     if (!isDesktop()) {
       setError(t("candidates.needsDesktop"));
@@ -102,7 +96,7 @@ export default function DayView({
     } finally {
       setLoading(false);
     }
-  }, [date, errorText, t]);
+  }, [date, t]);
 
   useEffect(() => {
     void refresh();

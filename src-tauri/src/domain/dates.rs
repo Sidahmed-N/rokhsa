@@ -62,9 +62,14 @@ pub fn parse_optional_time(value: &str) -> Result<Option<String>, DateProblem> {
     if trimmed.is_empty() {
         return Ok(None);
     }
-    chrono::NaiveTime::parse_from_str(trimmed, "%H:%M")
+    // "14:3" is an unfinished 14:30, not 14:03.
+    if trimmed.rsplit(':').next().map_or(0, str::len) != 2 {
+        return Err(DateProblem::Unparseable);
+    }
+    let time = chrono::NaiveTime::parse_from_str(trimmed, "%H:%M")
         .map_err(|_| DateProblem::Unparseable)?;
-    Ok(Some(trimmed.to_string()))
+    // Always two digits: the day is sorted as text, and "9:00" fell after "14:00".
+    Ok(Some(time.format("%H:%M").to_string()))
 }
 
 /// Parse a recorded date and check it is plausible.
@@ -220,5 +225,15 @@ mod tests {
         assert_eq!(parse_optional_time("14:00").unwrap(), Some("14:00".into()));
         assert!(parse_optional_time("25:00").is_err());
         assert!(parse_optional_time("9h30").is_err());
+    }
+
+    #[test]
+    fn a_time_is_stored_with_two_digits_or_refused() {
+        assert_eq!(parse_optional_time("9:00"), Ok(Some("09:00".into())));
+        assert_eq!(parse_optional_time(" 14:30 "), Ok(Some("14:30".into())));
+        assert_eq!(parse_optional_time(""), Ok(None));
+        for bad in ["14:3", "25:00", "8", "8h30", "14:"] {
+            assert_eq!(parse_optional_time(bad), Err(DateProblem::Unparseable), "{bad}");
+        }
     }
 }

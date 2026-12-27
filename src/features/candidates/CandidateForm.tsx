@@ -11,6 +11,8 @@ import {
   type Candidate,
   type CandidateInput,
 } from "@/lib/candidates";
+import DateInput from "@/components/ui/DateInput";
+import { errorText } from "@/lib/errors";
 import { parseDZD } from "@/lib/money";
 import { personName } from "@/lib/names";
 import { registerCandidate } from "@/lib/training";
@@ -38,25 +40,30 @@ function Field({
   onChange: (next: string) => void;
   error?: string | undefined;
   dir?: "ltr" | "rtl" | "auto" | undefined;
-  type?: string;
+  type?: "text" | "date";
   placeholder?: string | undefined;
   hint?: string | undefined;
 }) {
+  const className = [
+    "w-full rounded-md border bg-surface px-3 py-2 text-sm outline-none",
+    "focus:border-brand focus:ring-2 focus:ring-brand-soft",
+    error ? "border-owed" : "border-line",
+  ].join(" ");
   return (
     <label className="block">
       <span className="mb-1 block text-xs text-muted">{label}</span>
-      <input
-        type={type}
-        value={value}
-        dir={dir}
-        placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)}
-        className={[
-          "w-full rounded-md border bg-surface px-3 py-2 text-sm outline-none",
-          "focus:border-brand focus:ring-2 focus:ring-brand-soft",
-          error ? "border-owed" : "border-line",
-        ].join(" ")}
-      />
+      {type === "date" ? (
+        <DateInput kind="date" value={value} onChange={onChange} className={className} />
+      ) : (
+        <input
+          type="text"
+          value={value}
+          dir={dir}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          className={className}
+        />
+      )}
       {error ? (
         <span className="mt-1 block text-xs text-owed">{error}</span>
       ) : (
@@ -65,6 +72,17 @@ function Field({
     </label>
   );
 }
+
+/** The fields that show their own error under their box. */
+const SHOWN_FIELDS = new Set([
+  "lastName",
+  "nin",
+  "birthDate",
+  "phone",
+  "phoneAlt",
+  "agreedPrice",
+  "firstPayment",
+]);
 
 export default function CandidateForm({ initial, editingId, onSaved, onCancel }: Props) {
   const { t } = useTranslation();
@@ -112,7 +130,7 @@ export default function CandidateForm({ initial, editingId, onSaved, onCancel }:
   }, [nameKey, editingId]);
 
   const fieldError = (field: string): string | undefined =>
-    errorField === field && errorCode ? t(errorCode, { defaultValue: errorCode }) : undefined;
+    errorField === field && errorCode ? errorText({ code: errorCode }) : undefined;
 
   function fail(code: string, field: string | null) {
     setErrorCode(code);
@@ -159,7 +177,9 @@ export default function CandidateForm({ initial, editingId, onSaved, onCancel }:
   }
 
   const generalError =
-    errorCode && !errorField ? t(errorCode, { defaultValue: errorCode }) : null;
+    // A field with no box of its own on this form is said at the top, or the
+    // save would be refused without a word.
+    errorCode && !(errorField && SHOWN_FIELDS.has(errorField)) ? errorText({ code: errorCode }) : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-6">
@@ -255,7 +275,7 @@ export default function CandidateForm({ initial, editingId, onSaved, onCancel }:
                   onChange={(e) => set("gender", e.target.value)}
                   className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand"
                 >
-                  <option value="">{t("common.none")}</option>
+                  <option value="">—</option>
                   <option value="m">{t("candidates.genderMale")}</option>
                   <option value="f">{t("candidates.genderFemale")}</option>
                 </select>

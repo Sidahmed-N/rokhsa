@@ -1,0 +1,8 @@
+{
+  "name": "rokhsa-demo-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "npm --prefix ../.. run build:demo && npx -y wrangler@4 deploy"
+  }
+}

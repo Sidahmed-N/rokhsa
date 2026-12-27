@@ -3,8 +3,10 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 
 import App from "@/App";
+import DemoGate from "@/components/DemoGate";
 import { initI18n } from "@/i18n";
 import "@/index.css";
+import { IS_DEMO } from "@/lib/tauri";
 
 async function bootstrap(): Promise<void> {
   // Language must be resolved before the first render, otherwise the UI paints
@@ -19,7 +21,13 @@ async function bootstrap(): Promise<void> {
   createRoot(container).render(
     <StrictMode>
       <BrowserRouter>
-        <App />
+        {IS_DEMO ? (
+          <DemoGate>
+            <App />
+          </DemoGate>
+        ) : (
+          <App />
+        )}
       </BrowserRouter>
     </StrictMode>,
   );

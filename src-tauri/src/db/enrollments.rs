@@ -259,7 +259,8 @@ pub async fn update(
             agreed_price_centimes = ?1, extra_hour_price_centimes = ?2,
             theory_hours_target = ?3, practical_hours_target = ?4,
             discount_centimes = ?5, discount_reason = ?6, status = ?7,
-            notes = ?8, updated_at = ?9
+            notes = ?8, updated_at = ?9,
+            withdrawn_at = CASE WHEN ?7 = 'withdrawn' THEN COALESCE(withdrawn_at, ?9) END
          WHERE id = ?10 AND deleted_at IS NULL",
     )
     .bind(input.agreed_price_centimes)
@@ -335,11 +336,12 @@ pub async fn revise(
     };
 
     let now = Utc::now().to_rfc3339();
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     sqlx::query(
         "UPDATE enrollments SET
             enrolled_on = ?1, agreed_price_centimes = ?2, discount_centimes = ?3,
-            discount_reason = ?4, status = ?5, updated_at = ?6
+            discount_reason = ?4, status = ?5, updated_at = ?6,
+            withdrawn_at = CASE WHEN ?5 = 'withdrawn' THEN COALESCE(withdrawn_at, ?6) END
          WHERE id = ?7 AND deleted_at IS NULL",
     )
     .bind(enrolled_on)
@@ -395,7 +397,7 @@ pub async fn soft_delete(pool: &SqlitePool, id: i64) -> Result<(), AppError> {
     }
 
     let now = Utc::now().to_rfc3339();
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
 
     sqlx::query(
         "UPDATE lessons SET deleted_at = ?1, updated_at = ?1
@@ -405,6 +407,8 @@ pub async fn soft_delete(pool: &SqlitePool, id: i64) -> Result<(), AppError> {
     .bind(id)
     .execute(&mut *tx)
     .await?;
+
+    crate::db::exams::remove_all_for_enrollment(&mut tx, id, &now).await?;
 
     sqlx::query(
         "UPDATE enrollments SET deleted_at = ?1, updated_at = ?1

@@ -7,7 +7,7 @@ import Modal from "@/components/Modal";
 import { Pager, usePaged } from "@/components/ui/Pager";
 import { DateText, Money } from "@/components/Num";
 import { currentLanguage } from "@/i18n";
-import { isAppError } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import { parseDZD } from "@/lib/money";
 import {
   createExpense,
@@ -113,7 +113,7 @@ function AddExpenseDialog({
       });
       onDone();
     } catch (raw: unknown) {
-      setError(isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw));
+      setError(errorText(raw));
     } finally {
       setSaving(false);
     }
@@ -213,7 +213,7 @@ export default function CashFlowPage() {
       setCategories(c);
       setError(null);
     } catch (raw: unknown) {
-      setError(isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw));
+      setError(errorText(raw));
     } finally {
       setLoading(false);
     }
@@ -266,6 +266,7 @@ export default function CashFlowPage() {
           <TextField
             label={t("cashFlow.from")}
             value={range.from}
+            onlyComplete
             onChange={(from) => setRange((r) => ({ ...r, from }))}
             type="date"
             dir="ltr"
@@ -273,6 +274,7 @@ export default function CashFlowPage() {
           <TextField
             label={t("cashFlow.to")}
             value={range.to}
+            onlyComplete
             onChange={(to) => setRange((r) => ({ ...r, to }))}
             type="date"
             dir="ltr"
@@ -397,7 +399,7 @@ export default function CashFlowPage() {
             void deleteExpense(target.id)
               .then(refresh)
               .catch((e: unknown) =>
-                setError(isAppError(e) ? t(e.code, { defaultValue: e.message }) : String(e)),
+                setError(errorText(e)),
               );
           }}
         >

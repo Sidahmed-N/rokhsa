@@ -1,0 +1,25 @@
+# The online demo's website, on Cloudflare (worker.js says how it fits).
+# From this folder: `npx wrangler deploy`, after `npm run build:demo`.
+name = "rokhsa"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[assets]
+directory = "../../dist-demo"
+binding = "ASSETS"
+# /candidates/4 is a page of the app, not a file.
+not_found_handling = "single-page-application"
+# Files are served without the worker; only commands go through it.
+run_worker_first = ["/api/*"]
+
+[vars]
+ENGINE = "https://rokhsa-cbmj.onrender.com"
+
+# Keeps the engine awake from 07:00 to 01:00 in Algeria (UTC+1). Not all night:
+# Render gives 750 free hours a month and suspends the service past them.
+[triggers]
+crons = ["*/10 6-23 * * *"]
+
+[observability]
+enabled = true

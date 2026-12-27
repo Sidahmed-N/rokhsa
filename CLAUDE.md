@@ -97,6 +97,13 @@ These are not style preferences. Breaking them causes data loss, legal problems,
   date, and "abandoned". It touches only those columns — `update` sends the whole row and would
   overwrite the hour targets. Abandoned (`status = 'withdrawn'`) leaves Créances; its payments
   stay in Caisse.
+  Sessions booked for later days before he abandoned are hidden from the calendar (`withdrawn_at`,
+  migration 0013), never cancelled, so unticking brings them back.
+- **A paid fee follows the candidate.** Taken out of a sitting and entered again, he gets his old
+  charge back (`fees::paid_but_released`), not a new one: a new one asked for the same money twice.
+  The payment row is never edited.
+- **Deleting a candidate or an enrolment also takes them out of every sitting**
+  (`exams::remove_all_for_enrollment`), or the sitting keeps counting someone who is gone.
 - **Hours "used" are taught hours only** (`status = 'done'`). Any query that counts minutes
   toward the allowance must filter on it, as `lessons::minutes_by_kind` does — receivables
   once counted booked and missed sessions and charged extra hours the file said were not owed.
@@ -150,6 +157,13 @@ These are not style preferences. Breaking them causes data loss, legal problems,
   stored as `109 2004 16 0054821` prints as `0054821 16 2004 109`. It looks perfect in French
   and silently wrong in Arabic. This was a real bug in the first receipt, caught only by
   measuring character positions in the browser — not by reading the code.
+- **Only French and Arabic may ever show, on any PC** (owner, 2026-12-27). Three rules hold it:
+  - No `<input type="date">` or `<input type="time">`: the browser draws them in ITS language. Use `TextField
+    type="date"`/`"time"` (`ui/DateInput`) or `DateField`; reading is in `lib/typedDate.ts`, tested by
+    `npm run check`. An unreadable date is passed on as typed, so the save is refused, never dropped.
+  - Every caught error goes through `errorText(raw)` (`lib/errors.ts`): one with no translation reads
+    "error.internal" and its English goes to the console. Never `String(e)` or `e.message` on screen.
+  - The installer carries French and Arabic only, and the page is marked `notranslate`.
 - **Text the school typed goes through `<FreeText>`** (`src/components/FreeText.tsx`), which
   sets `dir="auto"`. A plan note, a lesson note or an expense description may be French or
   Arabic and the app cannot know which. Beyond alignment, this decides where `truncate` puts
@@ -216,6 +230,9 @@ These are not style preferences. Breaking them causes data loss, legal problems,
   Every mark can be taken back (`lessons::reopen`): Absent, Annulé, and Fait on a *booked*
   session — Fait sits beside Absent, and nothing about money is stored when a session is done.
   Hours added after the fact have no booking to return to; they are deleted instead.
+- **A group moved while someone in it is already marked becomes a new group** (`reschedule` gives the
+  movers a new `session_id`). One id across two days made the calendar draw both days as one session
+  once the absence was undone.
 - `schedule_many` is the ONLY insert path for a booking; `schedule` is a wrapper over it.
   A second insert path is a second chance for a group's rows to disagree.
 
@@ -246,6 +263,8 @@ These are not style preferences. Breaking them causes data loss, legal problems,
   a second place that never reached Créances. `candidates.status` is no longer read or written.
 - Every write path must be safe to interrupt: wrap multi-row operations in a transaction.
   The user *will* lose power mid-save.
+- **Start it with `db::begin_write`, never `pool.begin()`.** A transaction that reads and then writes is
+  refused at once if another save got in between, and the screen said "Erreur de base de données".
 - **Never open the database with ad-hoc connection options — always `db::connect`.**
   A second connection that does not set `journal_mode = WAL` will try to change the
   journal mode of a database another connection already holds in WAL, and that corrupts
@@ -578,6 +597,16 @@ numbers are the product's. The command list is the `app_commands!` macro in `lib
 - Built only with `--features demo`; the installer carries none of it. Run it locally with
   `npm run build:demo`, then `cargo run --features demo --bin demo_server` with `ROKHSA_DIST=../dist-demo`.
 
+**The address given out is `https://rokhsa.sidahmedv2.workers.dev`** (owner, 2026-12-27), not the Render one.
+Cloudflare (`tools/demo-site`) serves the screens and passes `/api/*` to the engine, `demo_server`, which stays on
+Render's free plan: the free Cloudflare plan cannot run a program with a database. Deploy with
+`npm run deploy` in `tools/demo-site`; that is separate from a push, which only rebuilds Render.
+- Nobody may see Render's English "waking up" page: the worker turns any answer that is not JSON into
+  `demo.waking`, and `DemoGate.tsx` waits in both languages. A cron keeps the engine awake 07:00-01:00; not
+  all night, because Render suspends a workspace past 750 free hours a month.
+- On a phone the demo is the whole PC app, laid out 1280 wide and shrunk (`vite.config.ts`, demo mode only).
+  Row buttons that appear on hover need `pointer-coarse:opacity-100`, or a touch screen never shows them.
+
 ### The lock: one activation key per PC (`src-tauri/src/license`)
 Rokhsa is sold online. On first start (before the welcome screen) the app shows the PC's number,
 `ABCDE-FGHJK` (`license::pc_code`, from Windows' MachineGuid). The school sends it with its payment;
@@ -608,7 +637,8 @@ who bought what himself. Keys made earlier with a name still read; the name is i
   `tools/keygen/worker.js` (writes). Every key made is a line in the Worker's logs.
 
 ### The WebView runs in French (`--lang=fr`)
-The browser's own date and time boxes take their format from the WebView's language, which is
+The app no longer uses the browser's own date and time boxes (see i18n above), but its other built-in
+texts, such as the right-click menu, still follow this. Those boxes take their format from the WebView's language, which is
 Windows' language unless told otherwise. On an English Windows they showed `mm/dd/yyyy` and
 `09:00 AM` in a French app. `tauri.conf.json` passes `--lang=fr` in `additionalBrowserArgs`, so
 every PC shows `jj/mm/aaaa` and 24 h. Setting that field **replaces** wry's defaults, so they are

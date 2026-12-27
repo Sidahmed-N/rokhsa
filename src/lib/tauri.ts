@@ -60,6 +60,8 @@ async function callDemo<T>(command: string, args?: Record<string, unknown>): Pro
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(args ?? {}),
     credentials: "same-origin",
+  }).catch(() => {
+    throw { code: "demo.offline", field: null, message: "demo.offline" };
   });
   const payload: unknown = await response.json().catch(() => ({ code: "error.internal" }));
   if (!response.ok) throw payload;

@@ -8,7 +8,7 @@ import Modal from "@/components/Modal";
 import DateField from "@/components/ui/DateField";
 import { DateText, Money } from "@/components/Num";
 import { currentLanguage } from "@/i18n";
-import { isAppError } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import { listUnpaidExamFees, type UnpaidFee } from "@/lib/exams";
 import { formatDZD, parseDZD } from "@/lib/money";
 import {
@@ -41,13 +41,6 @@ function today(): string {
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${now.getFullYear()}-${m}-${d}`;
-}
-
-/** Turn a Rust error into a translated message. */
-function useErrorText() {
-  const { t } = useTranslation();
-  return (raw: unknown): string =>
-    isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw);
 }
 
 /* ------------------------------ enrolment ------------------------------ */
@@ -85,7 +78,6 @@ export function NewEnrollmentDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const errorText = useErrorText();
 
   const [price, setPrice] = useState("");
   const [saving, setSaving] = useState(false);
@@ -157,7 +149,6 @@ export function EditEnrollmentDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const errorText = useErrorText();
 
   const [price, setPrice] = useState(
     formatDZD(enrollment.agreedPriceCentimes, { withSuffix: false }),
@@ -271,7 +262,6 @@ export function AddLessonDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const errorText = useErrorText();
 
   const [kind, setKind] = useState<string>("road");
   const [occurredOn, setOccurredOn] = useState(today());
@@ -368,7 +358,6 @@ export function ScheduleSessionDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const errorText = useErrorText();
 
   /**
    * Everyone being booked into this slot.
@@ -581,7 +570,6 @@ export function TakePaymentDialog({
 }) {
   const { t } = useTranslation();
   const locale = currentLanguage();
-  const errorText = useErrorText();
 
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   // The fees offered beside the training, when this is not already a fee.

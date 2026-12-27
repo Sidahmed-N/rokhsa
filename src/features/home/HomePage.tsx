@@ -16,7 +16,8 @@ import { DateText, Money, Num } from "@/components/Num";
 import Button from "@/components/ui/Button";
 import { Badge, Card, ErrorNote, Hero, PageHeader } from "@/components/ui/Surface";
 import RuntimeBadge from "@/features/home/RuntimeBadge";
-import { isAppError, listCandidates } from "@/lib/candidates";
+import { listCandidates } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import { useToday } from "@/lib/today";
 import { kindStyle } from "@/lib/kinds";
 import { personName } from "@/lib/names";
@@ -193,7 +194,7 @@ export default function HomePage() {
       setOverdue(late);
       setError(null);
     } catch (raw: unknown) {
-      setError(isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw));
+      setError(errorText(raw));
     }
   }, [t, today$]);
 
@@ -212,7 +213,7 @@ export default function HomePage() {
     try {
       setNext(await nextExamSession(todayIso(), localTime(new Date())));
     } catch (raw: unknown) {
-      setError(isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw));
+      setError(errorText(raw));
     }
   }, [t]);
 
@@ -233,7 +234,7 @@ export default function HomePage() {
       await action();
       await load();
     } catch (raw: unknown) {
-      setError(isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw));
+      setError(errorText(raw));
     }
   }
 

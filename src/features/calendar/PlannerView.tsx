@@ -15,7 +15,7 @@ import Button, { IconButton } from "@/components/ui/Button";
 import DateField from "@/components/ui/DateField";
 import { ErrorNote } from "@/components/ui/Surface";
 import { currentLanguage } from "@/i18n";
-import { isAppError } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import { KINDS } from "@/lib/kinds";
 import { personName } from "@/lib/names";
 import { isDesktop } from "@/lib/tauri";
@@ -109,12 +109,6 @@ export default function PlannerView({
   const [kinds, setKinds] = useState<string[]>([]);
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
 
-  const errorText = useCallback(
-    (raw: unknown): string =>
-      isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw),
-    [t],
-  );
-
   const refresh = useCallback(async () => {
     if (!range) return;
     if (!isDesktop()) {
@@ -127,7 +121,7 @@ export default function PlannerView({
     } catch (raw: unknown) {
       setError(errorText(raw));
     }
-  }, [range, errorText, t]);
+  }, [range, t]);
 
   useEffect(() => {
     void refresh();
@@ -472,8 +466,10 @@ export default function PlannerView({
                   </span>
                 ))}
                 {arg.event.extendedProps["planNote"] ? (
-                  <span className="fc-tariqi-note" dir="auto">
-                    {String(arg.event.extendedProps["planNote"])}
+                  <span className="fc-tariqi-note">
+                    <span dir="auto" className="inline-block max-w-full truncate align-top">
+                      {String(arg.event.extendedProps["planNote"])}
+                    </span>
                   </span>
                 ) : null}
               </div>

@@ -20,13 +20,13 @@ import { Badge, Card, EmptyState, ErrorNote, PageHeader, type Tone } from "@/com
 import {
   deleteCandidate,
   emptyCandidateInput,
-  isAppError,
   listCandidates,
   setCandidatesArchived,
   toInput,
   type Candidate,
   type CandidateInput,
 } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import { personName } from "@/lib/names";
 import { isDesktop } from "@/lib/tauri";
 import CandidateForm from "@/features/candidates/CandidateForm";
@@ -103,7 +103,7 @@ export default function CandidatesPage() {
       setTotal(result.total);
       setArchivedMatches(result.archivedMatches);
     } catch (raw: unknown) {
-      setError(isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw));
+      setError(errorText(raw));
     } finally {
       setLoading(false);
     }
@@ -119,7 +119,7 @@ export default function CandidatesPage() {
       await setCandidatesArchived([candidate.id], archived);
       void refresh();
     } catch (raw: unknown) {
-      setError(isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw));
+      setError(errorText(raw));
     }
   }
 
@@ -132,7 +132,7 @@ export default function CandidatesPage() {
       // Closed on a refusal too: left open, it hid the reason behind it and
       // "Supprimer" looked like it did nothing.
       setConfirmDelete(null);
-      setError(isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw));
+      setError(errorText(raw));
     }
   }
 
@@ -302,7 +302,7 @@ export default function CandidatesPage() {
                     {/* Row actions stay faint until the row is hovered or
                         something in it has keyboard focus, so fifty rows do
                         not read as a hundred buttons. */}
-                    <div className="flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                    <div className="flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
                       {shelf === "archived" ? (
                         <IconButton
                           aria-label={t("candidates.unarchive")}

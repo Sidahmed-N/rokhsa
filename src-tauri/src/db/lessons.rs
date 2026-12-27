@@ -218,12 +218,20 @@ const DAY_COLUMNS: &str = "l.id, COALESCE(l.scheduled_on, l.occurred_on) AS day,
                 l.plan_note, l.notes, l.session_id,
                 l.scheduled_on IS NOT NULL AS booked";
 
+/// The last condition hides what was booked for a candidate before he
+/// abandoned, for days after it. The rows are untouched, so taking the
+/// "abandonné" tick off brings them back. The day itself and earlier stay, to
+/// be marked, and so does anything booked for him afterwards.
 const DAY_JOINS: &str = "FROM lessons l
          JOIN enrollments e ON e.id = l.enrollment_id
          JOIN candidates  c ON c.id = e.candidate_id
          WHERE l.deleted_at IS NULL
            AND e.deleted_at IS NULL
-           AND c.deleted_at IS NULL";
+           AND c.deleted_at IS NULL
+           AND NOT (e.status = 'withdrawn' AND e.withdrawn_at IS NOT NULL
+                    AND l.status = 'planned'
+                    AND l.created_at < e.withdrawn_at
+                    AND COALESCE(l.scheduled_on, l.occurred_on) > substr(e.withdrawn_at, 1, 10))";
 
 /// Everything booked or recorded for one day, soonest first.
 ///
@@ -358,7 +366,7 @@ pub async fn schedule_many(
         .format("%Y-%m-%d")
         .to_string();
     let time = parse_optional_time(&input.scheduled_time)
-        .map_err(|p| date_error(p, "scheduledTime"))?;
+        .map_err(|_| AppError::field("lessons.error.timeInvalid", "scheduledTime"))?;
 
     // The same candidate twice in one booking is a slip of the picker.
     let mut seen = std::collections::HashSet::new();
@@ -369,7 +377,7 @@ pub async fn schedule_many(
     }
 
     let now = Utc::now().to_rfc3339();
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
 
     // Only a real group gets an id. A single booking stays NULL so the
     // calendar has nothing to group and nothing to explain.
@@ -556,7 +564,7 @@ pub async fn reschedule(
         .format("%Y-%m-%d")
         .to_string();
     let time = parse_optional_time(scheduled_time)
-        .map_err(|p| date_error(p, "scheduledTime"))?;
+        .map_err(|_| AppError::field("lessons.error.timeInvalid", "scheduledTime"))?;
 
     let now = Utc::now().to_rfc3339();
 
@@ -565,9 +573,32 @@ pub async fn reschedule(
     // of a group would leave the others behind at the old time.
     match lesson.session_id {
         Some(session_id) => {
+            let mut tx = crate::db::begin_write(pool).await?;
+            // Whoever is already marked stays on the old day. The ones who
+            // move become a group of their own: sharing one id across two
+            // days, an absence undone later put him back on the old day but
+            // the calendar drew the two days as one session.
+            let (staying,): (i64,) = sqlx::query_as(
+                "SELECT COUNT(*) FROM lessons
+                 WHERE session_id = ?1 AND status <> 'planned' AND deleted_at IS NULL",
+            )
+            .bind(session_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            let moved_to = if staying > 0 {
+                let row: (i64,) =
+                    sqlx::query_as("INSERT INTO lesson_sessions (created_at) VALUES (?1) RETURNING id")
+                        .bind(&now)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                row.0
+            } else {
+                session_id
+            };
             sqlx::query(
                 "UPDATE lessons SET scheduled_on = ?1, scheduled_time = ?2,
-                                    occurred_on = ?1, minutes = ?3, updated_at = ?4
+                                    occurred_on = ?1, minutes = ?3, updated_at = ?4,
+                                    session_id = ?6
                  WHERE session_id = ?5 AND status = 'planned' AND deleted_at IS NULL",
             )
             .bind(&on)
@@ -575,8 +606,10 @@ pub async fn reschedule(
             .bind(minutes)
             .bind(&now)
             .bind(session_id)
-            .execute(pool)
+            .bind(moved_to)
+            .execute(&mut *tx)
             .await?;
+            tx.commit().await?;
         }
         None => {
             sqlx::query(
@@ -1422,5 +1455,83 @@ mod tests {
         assert_eq!(get(&pool, rows[0].id).await.unwrap().status, "planned");
         assert_eq!(get(&pool, rows[1].id).await.unwrap().status, "planned");
         assert_eq!(get(&pool, rows[2].id).await.unwrap().status, "missed", "absence is his own");
+    }
+
+    async fn set_abandoned(pool: &SqlitePool, id: i64, withdrawn: bool) {
+        let e = enrollments::get(pool, id).await.unwrap();
+        enrollments::revise(
+            pool,
+            id,
+            &enrollments::EnrollmentRevision {
+                enrolled_on: e.enrolled_on,
+                agreed_price_centimes: e.agreed_price_centimes,
+                discount_centimes: e.discount_centimes,
+                discount_reason: e.discount_reason,
+                withdrawn,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    /// What was booked ahead leaves the calendar; the day itself stays to be
+    /// marked; a mistaken tick loses nothing.
+    #[tokio::test]
+    async fn abandoning_takes_the_sessions_ahead_off_the_calendar_and_back() {
+        let pool = test_pool().await;
+        let (gone, stays) = (setup(&pool).await, setup(&pool).await);
+        schedule_many(&pool, &[gone, stays], &booking_on(&in_days(3))).await.unwrap();
+        schedule(&pool, gone, &booking_on(&today())).await.unwrap();
+        let taught = schedule(&pool, gone, &booking_on(&in_days(-2))).await.unwrap();
+        complete(&pool, taught.id, &CompleteInput::default()).await.unwrap();
+
+        set_abandoned(&pool, gone, true).await;
+        let ahead = list_for_day(&pool, &in_days(3)).await.unwrap();
+        assert_eq!(ahead.len(), 1);
+        assert_eq!(ahead[0].enrollment_id, stays);
+        assert_eq!(list_for_range(&pool, &in_days(1), &in_days(9)).await.unwrap().len(), 1);
+        assert_eq!(list_for_day(&pool, &today()).await.unwrap().len(), 1);
+        assert_eq!(list_for_day(&pool, &in_days(-2)).await.unwrap().len(), 1);
+        assert_eq!(road_minutes(&pool, gone).await, 60);
+
+        // Saving again while abandoned changes nothing.
+        set_abandoned(&pool, gone, true).await;
+        assert_eq!(list_for_day(&pool, &in_days(3)).await.unwrap().len(), 1);
+
+        set_abandoned(&pool, gone, false).await;
+        assert_eq!(list_for_day(&pool, &in_days(3)).await.unwrap().len(), 2);
+    }
+
+    /// The owner is never refused: booked after abandoning, it shows.
+    #[tokio::test]
+    async fn a_session_booked_after_abandoning_still_shows() {
+        let pool = test_pool().await;
+        let e = setup(&pool).await;
+        set_abandoned(&pool, e, true).await;
+        schedule(&pool, e, &booking_on(&in_days(3))).await.unwrap();
+        // Even if his file is corrected later on.
+        set_abandoned(&pool, e, true).await;
+        assert_eq!(list_for_day(&pool, &in_days(3)).await.unwrap().len(), 1);
+    }
+
+    /// Absent on Tuesday, the others moved, then the absence undone: he is
+    /// back on Tuesday, on his own, and moving either leaves the other alone.
+    #[tokio::test]
+    async fn a_group_moved_without_its_absentee_is_a_group_of_its_own() {
+        let pool = test_pool().await;
+        let people = [setup(&pool).await, setup(&pool).await, setup(&pool).await];
+        let booked = schedule_many(&pool, &people, &booking_on(&in_days(-1))).await.unwrap();
+        set_not_held(&pool, booked[0].id, "missed").await.unwrap();
+
+        let moved = reschedule(&pool, booked[1].id, &in_days(3), "9:00", 60).await.unwrap();
+        assert_eq!(moved.scheduled_time.as_deref(), Some("09:00"));
+        let back = reopen(&pool, booked[0].id).await.unwrap();
+        assert_eq!(back.scheduled_on.as_deref(), Some(in_days(-1).as_str()));
+        assert_ne!(back.session_id, moved.session_id);
+        assert_eq!(get(&pool, booked[2].id).await.unwrap().session_id, moved.session_id);
+
+        reschedule(&pool, back.id, &in_days(1), "", 60).await.unwrap();
+        assert_eq!(list_for_day(&pool, &in_days(1)).await.unwrap().len(), 1);
+        assert_eq!(list_for_day(&pool, &in_days(3)).await.unwrap().len(), 2);
     }
 }

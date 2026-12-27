@@ -55,7 +55,7 @@ pub async fn register(
         payments::validate(input).map_err(on_first_payment)?;
     }
 
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     let candidate = candidates::create_in(&mut tx, &registration.candidate).await?;
     let enrollment =
         enrollments::create_in(&mut tx, candidate.id, &registration.enrollment).await?;

@@ -16,6 +16,11 @@ export default function DemoBanner() {
       <MonitorPlay className="size-4 shrink-0 text-brand" aria-hidden="true" />
       <p className="text-sm text-ink">
         <span className="font-medium">{t("demo.title")}</span> · {t("demo.banner")}
+        {/* A phone shows the whole app at a PC's width (vite.config.ts), which
+            is small upright and comfortable on its side. */}
+        <span className="mt-1 hidden text-3xl font-medium pointer-coarse:portrait:block">
+          {t("demo.rotate")}
+        </span>
       </p>
     </div>
   );

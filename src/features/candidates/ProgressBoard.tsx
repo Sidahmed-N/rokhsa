@@ -7,7 +7,8 @@ import FreeText from "@/components/FreeText";
 import Modal from "@/components/Modal";
 import { Num } from "@/components/Num";
 import { Badge, Card, ErrorNote } from "@/components/ui/Surface";
-import { isAppError, setCandidatesArchived } from "@/lib/candidates";
+import { setCandidatesArchived } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import { getExamBoard, type BoardCard } from "@/lib/exams";
 import { kindStyle } from "@/lib/kinds";
 import { personName } from "@/lib/names";
@@ -45,11 +46,6 @@ export default function ProgressBoard() {
   const [cards, setCards] = useState<BoardCard[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const errorText = useCallback(
-    (raw: unknown) => (isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw)),
-    [t],
-  );
-
   const load = useCallback(async () => {
     if (!isDesktop()) {
       setError(t("candidates.needsDesktop"));
@@ -61,7 +57,7 @@ export default function ProgressBoard() {
     } catch (raw: unknown) {
       setError(errorText(raw));
     }
-  }, [t, errorText]);
+  }, [t]);
 
   useEffect(() => {
     void load();

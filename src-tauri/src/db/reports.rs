@@ -79,7 +79,9 @@ pub async fn receivables(pool: &SqlitePool) -> Result<Receivables, AppError> {
                 c.last_name, c.first_name,
                 c.phone,
                 (SELECT MAX(p.paid_on) FROM payments p
-                  WHERE p.enrollment_id = e.id AND p.amount_centimes > 0) AS last_payment_on
+                  WHERE p.enrollment_id = e.id AND p.amount_centimes > 0
+                    AND NOT EXISTS (SELECT 1 FROM payments r
+                                    WHERE r.reverses_payment_id = p.id)) AS last_payment_on
          FROM enrollments e
          JOIN candidates c ON c.id = e.candidate_id
          WHERE e.deleted_at IS NULL AND c.deleted_at IS NULL
@@ -172,6 +174,29 @@ pub async fn receivables(pool: &SqlitePool) -> Result<Receivables, AppError> {
     })
 }
 
+/// `receivables`, with the rows narrowed to a typed name, phone or NIN.
+///
+/// Matched exactly as the candidate list does. The total and the count stay
+/// those of EVERY debtor: a sum that shrank with a search would be read as
+/// what the school is owed.
+pub async fn search_receivables(pool: &SqlitePool, query: &str) -> Result<Receivables, AppError> {
+    let mut found = receivables(pool).await?;
+    let folded = crate::domain::text::fold_query(query);
+    if folded.is_empty() {
+        return Ok(found);
+    }
+
+    let ids: Vec<(i64,)> = sqlx::query_as(
+        "SELECT id FROM candidates WHERE deleted_at IS NULL AND search_text LIKE ?1",
+    )
+    .bind(format!("%{folded}%"))
+    .fetch_all(pool)
+    .await?;
+    let ids: std::collections::HashSet<i64> = ids.into_iter().map(|(id,)| id).collect();
+    found.rows.retain(|row| ids.contains(&row.candidate_id));
+    Ok(found)
+}
+
 /* ------------------------------ cash flow ----------------------------- */
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -234,9 +259,16 @@ pub async fn cash_flow(pool: &SqlitePool, from: &str, to: &str) -> Result<CashFl
     .fetch_all(pool)
     .await?;
 
+    // A cancelled payment is two rows and no money, so neither is counted. One
+    // cancelled only after this period still is: its money is in the total.
     let counts: (i64, i64) = sqlx::query_as(
         "SELECT
-           (SELECT COUNT(*) FROM payments WHERE paid_on >= ?1 AND paid_on <= ?2),
+           (SELECT COUNT(*) FROM payments p
+             WHERE p.paid_on >= ?1 AND p.paid_on <= ?2
+               AND p.reverses_payment_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM payments r
+                               WHERE r.reverses_payment_id = p.id
+                                 AND r.paid_on >= ?1 AND r.paid_on <= ?2)),
            (SELECT COUNT(*) FROM expenses
              WHERE deleted_at IS NULL AND spent_on >= ?1 AND spent_on <= ?2)",
     )
@@ -374,6 +406,49 @@ mod tests {
         let r = receivables(&pool).await.unwrap();
         assert_eq!(r.rows[0].last_name, "BIG");
         assert_eq!(r.total_owed_centimes, 50_000 * DA);
+    }
+
+    #[tokio::test]
+    async fn a_search_narrows_the_rows_and_never_the_total() {
+        let pool = test_pool().await;
+        let benali = candidates::create(
+            &pool,
+            &CandidateInput {
+                last_name: "BENALI".into(),
+                first_name: "Karim".into(),
+                phone: "0551 23 45 67".into(),
+                nin: "109 2004 16 005482 137".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+        let arabic = candidate(&pool, "بن علي").await;
+        let settled = candidate(&pool, "HADDAD").await;
+        enrol(&pool, benali, 35_000).await;
+        enrol(&pool, arabic, 20_000).await;
+        let paid = enrol(&pool, settled, 30_000).await;
+        pay(&pool, paid, 30_000, "2026-09-05").await;
+
+        // (typed, who is listed)
+        for (typed, expected) in [
+            ("", vec![benali, arabic]),
+            ("   ", vec![benali, arabic]),
+            ("benali", vec![benali]),
+            ("0551234567", vec![benali]),
+            ("0551 23 45 67", vec![benali]),
+            ("005482", vec![benali]),
+            ("بن علي", vec![arabic]),
+            ("haddad", vec![]), // owes nothing, so not a debt to find
+            ("zzz", vec![]),
+        ] {
+            let r = search_receivables(&pool, typed).await.unwrap();
+            let ids: Vec<i64> = r.rows.iter().map(|x| x.candidate_id).collect();
+            assert_eq!(ids, expected, "typed {typed:?}");
+            assert_eq!(r.total_owed_centimes, 55_000 * DA, "typed {typed:?}");
+            assert_eq!(r.enrollments_owing, 2, "typed {typed:?}");
+        }
     }
 
     #[tokio::test]
@@ -606,5 +681,42 @@ mod tests {
     async fn an_invalid_date_range_is_rejected() {
         let pool = test_pool().await;
         assert!(cash_flow(&pool, "01/10/2026", "2026-10-31").await.is_err());
+    }
+
+    /// A payment typed on the wrong candidate and cancelled is not a payment:
+    /// it used to take him off the "no payment for 30 days" list.
+    #[tokio::test]
+    async fn a_cancelled_payment_is_not_the_last_payment() {
+        let pool = test_pool().await;
+        let c = candidate(&pool, "BENALI").await;
+        let e = enrol(&pool, c, 35_000).await;
+
+        let only = pay(&pool, e, 7_000, "2026-10-06").await;
+        payments::reverse(&pool, only.id, "erreur").await.unwrap();
+        assert_eq!(receivables(&pool).await.unwrap().rows[0].last_payment_on, None);
+
+        pay(&pool, e, 5_000, "2026-09-05").await;
+        let wrong = pay(&pool, e, 7_000, "2026-10-10").await;
+        payments::reverse(&pool, wrong.id, "erreur").await.unwrap();
+        let r = receivables(&pool).await.unwrap();
+        assert_eq!(r.rows[0].last_payment_on.as_deref(), Some("2026-09-05"));
+        assert_eq!(r.rows[0].balance_centimes, 30_000 * DA);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_payment_is_not_counted_in_the_period_it_was_cancelled() {
+        let pool = test_pool().await;
+        let c = candidate(&pool, "BENALI").await;
+        let e = enrol(&pool, c, 35_000).await;
+        pay(&pool, e, 1_000, "2026-10-05").await;
+        let wrong = pay(&pool, e, 500, "2026-10-05").await;
+        payments::reverse(&pool, wrong.id, "erreur").await.unwrap();
+
+        let today = chrono::Utc::now().date_naive().format("%Y-%m-%d").to_string();
+        let whole = cash_flow(&pool, "2026-10-01", &today).await.unwrap();
+        assert_eq!((whole.payment_count, whole.in_centimes), (1, 1_000 * DA));
+        // October alone, cancelled later: its money is in the total, so is it.
+        let before = cash_flow(&pool, "2026-10-01", "2026-10-05").await.unwrap();
+        assert_eq!((before.payment_count, before.in_centimes), (2, 1_500 * DA));
     }
 }

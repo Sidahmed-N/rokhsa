@@ -4,7 +4,6 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 
 import Modal from "@/components/Modal";
 import { Num } from "@/components/Num";
-import { isAppError } from "@/lib/candidates";
 import {
   backupNow,
   backupStatus,
@@ -18,6 +17,7 @@ import {
   type BackupInfo,
   type BackupStatus,
 } from "@/lib/backup";
+import { errorText } from "@/lib/errors";
 import { isDesktop } from "@/lib/tauri";
 
 const DB_FILTER = [{ name: "Rokhsa", extensions: ["db"] }];
@@ -38,12 +38,6 @@ export default function BackupSection() {
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<BackupInfo | null>(null);
 
-  const errorText = useCallback(
-    (raw: unknown): string =>
-      isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw),
-    [t],
-  );
-
   const refresh = useCallback(async () => {
     if (!isDesktop()) return;
     try {
@@ -51,7 +45,7 @@ export default function BackupSection() {
     } catch (raw: unknown) {
       setError(errorText(raw));
     }
-  }, [errorText]);
+  }, []);
 
   useEffect(() => {
     void refresh();

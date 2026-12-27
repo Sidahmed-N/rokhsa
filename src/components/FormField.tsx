@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 
+import DateInput from "@/components/ui/DateInput";
+
 /**
  * Form controls.
  *
@@ -46,26 +48,40 @@ export function TextField({
   dir,
   placeholder,
   hint,
+  onlyComplete,
 }: {
   label: string;
   value: string;
   onChange: (next: string) => void;
   error?: string | undefined;
-  type?: string;
+  type?: "text" | "number" | "date" | "time";
+  /** For a date used as a filter: see DateInput. */
+  onlyComplete?: boolean | undefined;
   dir?: "ltr" | "rtl" | undefined;
   placeholder?: string | undefined;
   hint?: string | undefined;
 }) {
+  const className = [INPUT_CLASS, error ? "border-owed" : "border-line-strong"].join(" ");
   return (
     <Shell label={label} hint={hint} error={error}>
-      <input
-        type={type}
-        value={value}
-        dir={dir}
-        placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)}
-        className={[INPUT_CLASS, error ? "border-owed" : "border-line-strong"].join(" ")}
-      />
+      {type === "date" || type === "time" ? (
+        <DateInput
+          kind={type}
+          value={value}
+          onChange={onChange}
+          className={className}
+          onlyComplete={onlyComplete}
+        />
+      ) : (
+        <input
+          type={type}
+          value={value}
+          dir={dir}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          className={className}
+        />
+      )}
     </Shell>
   );
 }

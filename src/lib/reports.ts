@@ -79,7 +79,8 @@ export interface ExpenseInput {
   vehicleLabel: string;
 }
 
-export const getReceivables = () => call<Receivables>("get_receivables");
+/** `query` narrows the rows only: the total stays everyone's. */
+export const getReceivables = (query = "") => call<Receivables>("get_receivables", { query });
 
 /**
  * A balance quiet for this many days is worth a call: no payment since, or

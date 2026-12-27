@@ -64,6 +64,7 @@
     "onlyStale": "Uniquement sans versement depuis {{days}} jours",
     "noStale": "Aucun retard de paiement.",
     "nobodyOwes": "Personne ne vous doit d'argent.",
+    "noMatches": "Personne dans cette liste ne correspond à la recherche.",
     "lastPayment": "Dernier versement",
     "never": "Jamais",
     "daysAgo": "j"
@@ -113,6 +114,9 @@
     }
   },
   "common": {
+    "pickDate": "Choisir une date",
+    "pickTime": "Choisir une heure",
+    "datePlaceholder": "jj/mm/aaaa",
     "language": "Langue",
     "french": "Français",
     "arabic": "العربية",
@@ -124,7 +128,6 @@
     "delete": "Supprimer",
     "search": "Rechercher",
     "loading": "Chargement...",
-    "none": "Aucun",
     "previous": "Précédent",
     "next": "Suivant",
     "amountInvalid": "Montant non reconnu. Écrivez par exemple 35000 ou 35.000.",
@@ -209,7 +212,7 @@
       "nameRequired": "Indiquez le nom du candidat.",
       "ninLength": "Le NIN doit comporter 18 chiffres.",
       "ninDuplicate": "Ce NIN est déjà enregistré pour un autre candidat.",
-      "birthDateInvalid": "Date invalide. Utilisez le format AAAA-MM-JJ.",
+      "birthDateInvalid": "Date invalide. Écrivez jour/mois/année, par exemple 05/11/2004.",
       "birthDateFuture": "La date de naissance ne peut pas être dans le futur.",
       "birthDateTooOld": "Cette date de naissance n'est pas plausible.",
       "genderInvalid": "Sexe invalide.",
@@ -276,7 +279,7 @@
     "discountReason": "Motif de la remise",
     "enrolledOnLabel": "Date d'inscription",
     "withdrawnLabel": "Le candidat a abandonné",
-    "withdrawnHint": "L'inscription sort des créances : on ne lui réclame plus rien. Ses versements restent comptés.",
+    "withdrawnHint": "L'inscription sort des créances : on ne lui réclame plus rien. Ses versements restent comptés. Ses séances à venir quittent le calendrier.",
     "editNote": "Chaque modification est gardée dans l'historique.",
     "overpaid": "Trop-perçu",
     "overpaidHint": "Versé en plus du total dû. À rendre ou à garder pour plus tard.",
@@ -302,6 +305,7 @@
       "minutesPositive": "La durée doit être supérieure à zéro.",
       "minutesTooLong": "Durée trop longue pour une seule séance.",
       "dateRequired": "Indiquez la date.",
+      "timeInvalid": "Heure invalide. Exemple : 08:30.",
       "dateInvalid": "Date invalide. Vérifiez le jour, le mois et l’année.",
       "dateFuture": "Cette séance est datée dans le futur. Vérifiez la date.",
       "dateTooOld": "Cette date est trop ancienne. Vérifiez l'année.",
@@ -401,6 +405,8 @@
     "F": "F — Véhicule aménagé"
   },
   "calendar": {
+    "monthLabel": "Mois",
+    "yearLabel": "Année",
     "title": "Calendrier",
     "tabDay": "Jour",
     "tabWeek": "Semaine",
@@ -589,9 +595,12 @@
     "otherPc": "Cette clé a été faite pour un autre PC. Envoyez le numéro de ce PC pour en recevoir une."
   },
   "demo": {
+    "offline": "Connexion perdue. Vérifiez internet, puis réessayez.",
     "title": "Version de démonstration",
     "banner": "Essayez tout librement : ce que vous saisissez est effacé après une heure sans activité.",
     "runtime": "Version de démonstration en ligne",
+    "waking": "La démonstration démarre, encore quelques secondes…",
+    "rotate": "Sur téléphone, tournez l'écran : tout sera plus grand.",
     "unavailable": "Pas disponible dans la démonstration en ligne.",
     "noSession": "La démonstration a besoin des cookies pour garder vos essais : autorisez-les puis rechargez la page."
   }

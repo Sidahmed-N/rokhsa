@@ -166,7 +166,7 @@ pub async fn create_session(
         .format("%Y-%m-%d")
         .to_string();
     let at = parse_optional_time(&input.held_at)
-        .map_err(|p| date_error(p, "heldAt"))?
+        .map_err(|_| AppError::field("lessons.error.timeInvalid", "heldAt"))?
         .unwrap_or_default();
 
     let now = Utc::now().to_rfc3339();
@@ -216,11 +216,11 @@ pub async fn update_session(
         .format("%Y-%m-%d")
         .to_string();
     let at = parse_optional_time(&change.held_at)
-        .map_err(|p| date_error(p, "heldAt"))?
+        .map_err(|_| AppError::field("lessons.error.timeInvalid", "heldAt"))?
         .unwrap_or_default();
 
     let now = Utc::now().to_rfc3339();
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
 
     if on != current.held_on {
         let settled: (i64,) = sqlx::query_as(
@@ -358,7 +358,7 @@ pub async fn next_session(
 /// two bugs above.
 pub async fn delete_session(pool: &SqlitePool, id: i64) -> Result<(), AppError> {
     let now = Utc::now().to_rfc3339();
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
 
     let pending: Vec<(i64,)> = sqlx::query_as(
         "SELECT id FROM exam_results
@@ -441,7 +441,7 @@ pub async fn add_many_to_session(
     // charging him the fee are the same act, and half a group surviving a
     // power cut would leave the owner guessing who was entered. Half of one
     // entry would either give away an exam or bill for one never entered.
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     let mut ids = Vec::with_capacity(enrollment_ids.len());
 
     for &enrollment_id in enrollment_ids {
@@ -527,7 +527,7 @@ pub async fn set_outcome(
 pub async fn remove_result(pool: &SqlitePool, result_id: i64) -> Result<(), AppError> {
     let now = Utc::now().to_rfc3339();
 
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
 
     let affected = sqlx::query(
         "UPDATE exam_results SET deleted_at = ?1, updated_at = ?1
@@ -546,6 +546,34 @@ pub async fn remove_result(pool: &SqlitePool, result_id: i64) -> Result<(), AppE
     fees::release_for_result(&mut tx, result_id, &now).await?;
 
     tx.commit().await?;
+    Ok(())
+}
+
+/// Take a deleted enrolment out of every sitting, with its fees. Without this
+/// the sitting went on listing someone who no longer exists, and counted his
+/// fee as still to collect. Only an enrolment with no payment can be deleted,
+/// so no money is involved.
+pub(crate) async fn remove_all_for_enrollment(
+    conn: &mut sqlx::SqliteConnection,
+    enrollment_id: i64,
+    now: &str,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "UPDATE exam_fee_charges SET deleted_at = ?1
+         WHERE enrollment_id = ?2 AND deleted_at IS NULL",
+    )
+    .bind(now)
+    .bind(enrollment_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE exam_results SET deleted_at = ?1, updated_at = ?1
+         WHERE enrollment_id = ?2 AND deleted_at IS NULL",
+    )
+    .bind(now)
+    .bind(enrollment_id)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -576,6 +604,7 @@ pub async fn entries_for_session(
                 ON f.id = (SELECT MAX(x.id) FROM exam_fee_charges x
                            WHERE x.result_id = r.id AND x.deleted_at IS NULL)
          WHERE r.session_id = ?1 AND r.deleted_at IS NULL
+           AND e.deleted_at IS NULL AND c.deleted_at IS NULL
          ORDER BY c.last_name COLLATE NOCASE, c.first_name COLLATE NOCASE",
     )
     .bind(session_id)

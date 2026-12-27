@@ -250,7 +250,7 @@ fn map_unique_violation(error: sqlx::Error) -> AppError {
 }
 
 pub async fn create(pool: &SqlitePool, input: &CandidateInput) -> Result<Candidate, AppError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     let created = create_in(&mut tx, input).await?;
     tx.commit().await?;
     Ok(created)
@@ -423,7 +423,7 @@ pub async fn soft_delete(pool: &SqlitePool, id: i64) -> Result<(), AppError> {
     }
 
     let now = Utc::now().to_rfc3339();
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
 
     sqlx::query(
         "UPDATE lessons SET deleted_at = ?1, updated_at = ?1
@@ -434,6 +434,15 @@ pub async fn soft_delete(pool: &SqlitePool, id: i64) -> Result<(), AppError> {
     .bind(id)
     .execute(&mut *tx)
     .await?;
+
+    let enrolments: Vec<(i64,)> =
+        sqlx::query_as("SELECT id FROM enrollments WHERE candidate_id = ?1")
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+    for (enrollment_id,) in enrolments {
+        crate::db::exams::remove_all_for_enrollment(&mut tx, enrollment_id, &now).await?;
+    }
 
     sqlx::query(
         "UPDATE enrollments SET deleted_at = ?1, updated_at = ?1
@@ -469,7 +478,7 @@ pub async fn set_archived(pool: &SqlitePool, ids: &[i64], archived: bool) -> Res
     }
 
     let now = Utc::now().to_rfc3339();
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     for &id in ids {
         let sql = if archived {
             "UPDATE candidates SET archived_at = ?1, updated_at = ?1

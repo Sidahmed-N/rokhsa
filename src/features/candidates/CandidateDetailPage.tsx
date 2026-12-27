@@ -27,10 +27,10 @@ import Button, { IconButton } from "@/components/ui/Button";
 import { Badge, Card, EmptyState, ErrorNote, type Tone } from "@/components/ui/Surface";
 import {
   getCandidate,
-  isAppError,
   setCandidatesArchived,
   type Candidate,
 } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import { personName } from "@/lib/names";
 import { isDesktop } from "@/lib/tauri";
 import {
@@ -126,12 +126,6 @@ export default function CandidateDetailPage() {
   const [payingFor, setPayingFor] = useState<EnrollmentSummary | null>(null);
   const [editing, setEditing] = useState<Enrollment | null>(null);
 
-  const errorText = useCallback(
-    (raw: unknown): string =>
-      isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw),
-    [t],
-  );
-
   const refresh = useCallback(async () => {
     if (!isDesktop()) {
       setError(t("candidates.needsDesktop"));
@@ -169,7 +163,7 @@ export default function CandidateDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [candidateId, errorText, t]);
+  }, [candidateId, t]);
 
   useEffect(() => {
     void refresh();
@@ -558,7 +552,7 @@ export default function CandidateDetailPage() {
                                     )}
                                   </td>
                                   <td className="py-2">
-                                    <div className="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                                    <div className="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
                                       {/* A make-up, for somebody who did not
                                           turn up. Offered here as well as on
                                           the day view because a session

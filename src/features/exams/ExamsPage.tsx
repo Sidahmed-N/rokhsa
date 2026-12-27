@@ -22,7 +22,7 @@ import Button, { IconButton } from "@/components/ui/Button";
 import { Badge, Card, EmptyState, ErrorNote, PageHeader, type Tone } from "@/components/ui/Surface";
 import CandidatePicker from "@/features/training/CandidatePicker";
 import { TakePaymentDialog } from "@/features/training/TrainingDialogs";
-import { isAppError } from "@/lib/candidates";
+import { errorText } from "@/lib/errors";
 import {
   addToExamSession,
   createExamSession,
@@ -94,12 +94,6 @@ export default function ExamsPage() {
   const [fees, setFees] = useState<SessionFees | null>(null);
   const [paying, setPaying] = useState<ExamEntry | null>(null);
 
-  const errorText = useCallback(
-    (raw: unknown): string =>
-      isAppError(raw) ? t(raw.code, { defaultValue: raw.message }) : String(raw),
-    [t],
-  );
-
   const loadSessions = useCallback(async () => {
     if (!isDesktop()) {
       setError(t("candidates.needsDesktop"));
@@ -114,7 +108,7 @@ export default function ExamsPage() {
     } catch (raw: unknown) {
       setError(errorText(raw));
     }
-  }, [errorText, t]);
+  }, [t]);
 
   const loadEntries = useCallback(async () => {
     if (selected === null || !isDesktop()) {
@@ -132,7 +126,7 @@ export default function ExamsPage() {
     } catch (raw: unknown) {
       setError(errorText(raw));
     }
-  }, [selected, errorText]);
+  }, [selected]);
 
   useEffect(() => {
     void loadSessions();
@@ -519,7 +513,7 @@ function NewSessionDialog({
           : await createExamSession({ kind, heldOn, heldAt, place, notes: "" }),
       );
     } catch (e: unknown) {
-      setError(isAppError(e) ? t(e.code, { defaultValue: e.message }) : String(e));
+      setError(errorText(e));
       setSaving(false);
     }
   }
@@ -623,7 +617,7 @@ function AddToSessionDialog({
       await addToExamSession(sessionId, chosenIds, amount);
       onDone();
     } catch (e: unknown) {
-      setError(isAppError(e) ? t(e.code, { defaultValue: e.message }) : String(e));
+      setError(errorText(e));
       setSaving(false);
     }
   }

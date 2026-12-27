@@ -143,7 +143,7 @@ pub async fn create(
     enrollment_id: i64,
     input: &PaymentInput,
 ) -> Result<Payment, AppError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     let payment = create_in(&mut tx, enrollment_id, input).await?;
     tx.commit().await?;
     Ok(payment)
@@ -216,7 +216,7 @@ pub async fn reverse(
 
     let today = Utc::now().date_naive().format("%Y-%m-%d").to_string();
 
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::begin_write(pool).await?;
     let reversal = insert_in(
         &mut tx,
         &NewRow {

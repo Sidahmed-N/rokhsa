@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Num } from "@/components/Num";
+import { errorText } from "@/lib/errors";
 import { appVersion, isDesktop, IS_DEMO } from "@/lib/tauri";
 
 /**
@@ -27,7 +28,7 @@ export default function RuntimeBadge() {
         if (!cancelled) setVersion(v);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        if (!cancelled) setError(errorText(e));
       });
 
     return () => {

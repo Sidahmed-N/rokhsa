@@ -51,6 +51,23 @@ pub async fn charge(
         return Err(AppError::validation("fees.error.negative"));
     }
 
+    if let Some(already_paid) = paid_but_released(&mut *conn, enrollment_id, kind).await? {
+        sqlx::query(
+            "UPDATE exam_fee_charges
+             SET result_id = ?1, kind = ?2, amount_centimes = ?3, charged_on = ?4,
+                 deleted_at = NULL
+             WHERE id = ?5",
+        )
+        .bind(result_id)
+        .bind(kind)
+        .bind(amount)
+        .bind(charged_on)
+        .bind(already_paid)
+        .execute(&mut *conn)
+        .await?;
+        return Ok(());
+    }
+
     sqlx::query(
         "INSERT INTO exam_fee_charges
             (enrollment_id, result_id, kind, amount_centimes, charged_on, created_at)
@@ -66,6 +83,36 @@ pub async fn charge(
     .await?;
 
     Ok(())
+}
+
+/// A fee this candidate paid for a sitting he was then taken out of.
+///
+/// Entering him again takes that same charge back rather than raising a new
+/// one, so the payment made for it pays the new sitting. Raising a new one
+/// asked him for the money twice: the sitting said "Encaisser" while his file
+/// said he owed nothing. The payment itself is never edited; only the charge
+/// it points at moves.
+///
+/// The same exam first, then any other: it is exam money either way. A fee
+/// whose payment was cancelled does not count.
+async fn paid_but_released(
+    conn: &mut SqliteConnection,
+    enrollment_id: i64,
+    kind: &str,
+) -> Result<Option<i64>, AppError> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        "SELECT f.id FROM exam_fee_charges f
+         WHERE f.enrollment_id = ?1 AND f.deleted_at IS NOT NULL
+           AND (SELECT COALESCE(SUM(p.amount_centimes), 0) FROM payments p
+                WHERE p.exam_fee_charge_id = f.id) > 0
+         ORDER BY (f.kind = ?2) DESC, f.id DESC
+         LIMIT 1",
+    )
+    .bind(enrollment_id)
+    .bind(kind)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map(|r| r.0))
 }
 
 /// Drop the fee raised for one entry, when that entry is removed.
@@ -881,5 +928,160 @@ mod tests {
             .unwrap();
         assert_eq!((fixed.held_at.as_str(), fixed.place.as_str()), ("10:00", "Centre"));
         assert_eq!(entry_now(&pool, session).await.outcome, "passed");
+    }
+
+    /* ---------------- a paid fee follows him to the next sitting ---------------- */
+
+    /// Paid, taken out, entered again: he is not asked for the money twice,
+    /// and the sitting and his file agree.
+    #[tokio::test]
+    async fn a_paid_fee_follows_him_to_the_next_sitting() {
+        let pool = test_pool().await;
+        let (enrollment, _, entry) = on_exam_day(&pool).await;
+        pay(&pool, enrollment, 3_000, entry.fee_charge_id).await.unwrap();
+        exams::remove_result(&pool, entry.id).await.unwrap();
+
+        let later = sitting(&pool, "theory", "2026-09-10").await;
+        exams::add_to_session(&pool, later, enrollment, 3_000 * DA).await.unwrap();
+
+        let entry = entry_now(&pool, later).await;
+        assert_eq!((entry.fee_centimes, entry.fee_due_centimes), (3_000 * DA, 0));
+        assert!(unpaid_charges(&pool, enrollment).await.unwrap().is_empty());
+        let s = enrollments::summary(&pool, enrollment).await.unwrap();
+        assert_eq!(s.charges.exam_fees, 3_000 * DA);
+        assert_eq!(s.paid_centimes, 28_000 * DA);
+        assert_eq!(s.owed, OwedSplit { training: 10_000 * DA, exams: 0 });
+        assert_eq!(list_for_enrollment(&pool, enrollment).await.unwrap()[0].charged_on, "2026-09-10");
+    }
+
+    #[tokio::test]
+    async fn a_dearer_second_sitting_asks_only_for_the_difference() {
+        let pool = test_pool().await;
+        let (enrollment, _, entry) = on_exam_day(&pool).await;
+        pay(&pool, enrollment, 3_000, entry.fee_charge_id).await.unwrap();
+        exams::remove_result(&pool, entry.id).await.unwrap();
+
+        let later = sitting(&pool, "theory", "2026-09-10").await;
+        exams::add_to_session(&pool, later, enrollment, 3_500 * DA).await.unwrap();
+        let entry = entry_now(&pool, later).await;
+        assert_eq!(entry.fee_due_centimes, 500 * DA);
+        let s = enrollments::summary(&pool, enrollment).await.unwrap();
+        assert_eq!(s.owed, OwedSplit { training: 10_000 * DA, exams: 500 * DA });
+
+        pay(&pool, enrollment, 500, entry.fee_charge_id).await.unwrap();
+        assert_eq!(entry_now(&pool, later).await.fee_due_centimes, 0);
+    }
+
+    /// Less, or nothing at all: what he paid over stays his, as training money.
+    #[tokio::test]
+    async fn a_cheaper_or_free_second_sitting_keeps_the_rest_of_his_money() {
+        for (fee, training) in [(2_000, 9_000), (0, 7_000)] {
+            let pool = test_pool().await;
+            let (enrollment, _, entry) = on_exam_day(&pool).await;
+            pay(&pool, enrollment, 3_000, entry.fee_charge_id).await.unwrap();
+            exams::remove_result(&pool, entry.id).await.unwrap();
+
+            let later = sitting(&pool, "theory", "2026-09-10").await;
+            exams::add_to_session(&pool, later, enrollment, fee * DA).await.unwrap();
+            assert_eq!(entry_now(&pool, later).await.fee_due_centimes, 0);
+            let s = enrollments::summary(&pool, enrollment).await.unwrap();
+            assert_eq!(s.owed, OwedSplit { training: training * DA, exams: 0 });
+        }
+    }
+
+    /// One payment pays one sitting: a second entry is a new fee.
+    #[tokio::test]
+    async fn a_paid_fee_is_used_once() {
+        let pool = test_pool().await;
+        let (enrollment, _, entry) = on_exam_day(&pool).await;
+        pay(&pool, enrollment, 3_000, entry.fee_charge_id).await.unwrap();
+        exams::remove_result(&pool, entry.id).await.unwrap();
+
+        let a = sitting(&pool, "theory", "2026-09-10").await;
+        let b = sitting(&pool, "maneuvers", "2026-09-20").await;
+        exams::add_to_session(&pool, a, enrollment, 3_000 * DA).await.unwrap();
+        exams::add_to_session(&pool, b, enrollment, 2_000 * DA).await.unwrap();
+        assert_eq!(entry_now(&pool, a).await.fee_due_centimes, 0);
+        assert_eq!(entry_now(&pool, b).await.fee_due_centimes, 2_000 * DA);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_payment_does_not_follow_him() {
+        let pool = test_pool().await;
+        let (enrollment, _, entry) = on_exam_day(&pool).await;
+        let p = pay(&pool, enrollment, 3_000, entry.fee_charge_id).await.unwrap();
+        exams::remove_result(&pool, entry.id).await.unwrap();
+        payments::reverse(&pool, p.id, "remboursé").await.unwrap();
+
+        let later = sitting(&pool, "theory", "2026-09-10").await;
+        exams::add_to_session(&pool, later, enrollment, 3_000 * DA).await.unwrap();
+        assert_eq!(entry_now(&pool, later).await.fee_due_centimes, 3_000 * DA);
+    }
+
+    /// Deleting the whole sitting is the same as taking him out of it, and
+    /// cancelling the payment afterwards makes the new fee due.
+    #[tokio::test]
+    async fn a_paid_fee_survives_its_sitting_being_deleted() {
+        let pool = test_pool().await;
+        let (enrollment, session, entry) = on_exam_day(&pool).await;
+        let p = pay(&pool, enrollment, 3_000, entry.fee_charge_id).await.unwrap();
+        exams::delete_session(&pool, session).await.unwrap();
+
+        let later = sitting(&pool, "theory", "2026-09-10").await;
+        exams::add_to_session(&pool, later, enrollment, 3_000 * DA).await.unwrap();
+        assert_eq!(entry_now(&pool, later).await.fee_due_centimes, 0);
+
+        payments::reverse(&pool, p.id, "erreur").await.unwrap();
+        assert_eq!(entry_now(&pool, later).await.fee_due_centimes, 3_000 * DA);
+    }
+
+    /// The money belongs to the candidate who paid it, in a group as well.
+    #[tokio::test]
+    async fn a_paid_fee_never_pays_for_someone_else() {
+        let pool = test_pool().await;
+        let (enrollment, _, entry) = on_exam_day(&pool).await;
+        pay(&pool, enrollment, 3_000, entry.fee_charge_id).await.unwrap();
+        exams::remove_result(&pool, entry.id).await.unwrap();
+        let other = enrol(&pool, "Zerrouki").await;
+
+        let later = sitting(&pool, "theory", "2026-09-10").await;
+        exams::add_many_to_session(&pool, later, &[enrollment, other], 3_000 * DA).await.unwrap();
+        for e in exams::entries_for_session(&pool, later).await.unwrap() {
+            let expected = if e.enrollment_id == other { 3_000 * DA } else { 0 };
+            assert_eq!(e.fee_due_centimes, expected, "{}", e.last_name);
+        }
+    }
+
+    /* ----------------------- a deleted candidate ----------------------- */
+
+    #[tokio::test]
+    async fn a_deleted_candidate_leaves_his_sittings_and_his_fee() {
+        let pool = test_pool().await;
+        let gone = enrol(&pool, "Benali").await;
+        let stays = enrol(&pool, "Kadri").await;
+        let session = sitting(&pool, "theory", "2026-12-01").await;
+        exams::add_many_to_session(&pool, session, &[gone, stays], 2_000 * DA).await.unwrap();
+
+        let candidate = enrollments::get(&pool, gone).await.unwrap().candidate_id;
+        candidates::soft_delete(&pool, candidate).await.unwrap();
+
+        let left = exams::entries_for_session(&pool, session).await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].enrollment_id, stays);
+        assert_eq!(exams::session_fees(&left).missing_centimes, 2_000 * DA);
+        let next = exams::next_session(&pool, "2026-11-01", "00:00").await.unwrap().unwrap();
+        assert_eq!(next.candidates, 1);
+        assert_eq!(total_for_enrollment(&pool, gone).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_enrolment_leaves_its_sittings_too() {
+        let pool = test_pool().await;
+        let gone = enrol(&pool, "Benali").await;
+        let session = sitting(&pool, "theory", "2026-12-01").await;
+        exams::add_to_session(&pool, session, gone, 2_000 * DA).await.unwrap();
+        enrollments::soft_delete(&pool, gone).await.unwrap();
+        assert!(exams::entries_for_session(&pool, session).await.unwrap().is_empty());
+        assert_eq!(total_for_enrollment(&pool, gone).await.unwrap(), 0);
     }
 }

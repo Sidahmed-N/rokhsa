@@ -62,6 +62,18 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, AppError> {
     Ok(pool)
 }
 
+/// Start a transaction that will write. Every multi-row save uses this.
+///
+/// It takes the write lock at once, so a second save waits its turn. A plain
+/// `begin` that reads first and then writes is refused on the spot when
+/// another save got in between: `busy_timeout` does not apply there, and the
+/// school read "Erreur de base de données" for two clicks in the same instant.
+pub(crate) async fn begin_write(
+    pool: &SqlitePool,
+) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, AppError> {
+    Ok(pool.begin_with("BEGIN IMMEDIATE").await?)
+}
+
 /// Integrity check, surfaced later in a health/diagnostics screen.
 ///
 /// The sale is one-time, so every support call costs more than it earns — the
@@ -71,6 +83,57 @@ pub async fn integrity_check(pool: &SqlitePool) -> Result<String, AppError> {
         .fetch_one(pool)
         .await?;
     Ok(result.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two clicks at once: one reversal, one clear refusal, never a database error.
+    #[tokio::test]
+    async fn saves_at_the_same_instant_wait_their_turn() {
+        use crate::db::{enrollments, payments, registration};
+
+        // A real file: one in-memory connection could never collide.
+        let dir = std::env::temp_dir().join(format!("rk-write-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pool = connect(&dir.join("t.db")).await.unwrap();
+        let candidate = registration::register(
+            &pool,
+            &serde_json::from_value(serde_json::json!({
+                "candidate": { "lastName": "BENALI", "firstName": "Karim" },
+                "enrollment": { "categoryCode": "B", "enrolledOn": "2026-09-01",
+                                "agreedPriceCentimes": 3_500_000 },
+                "firstPaymentCentimes": 0
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        let e = enrollments::list_for_candidate(&pool, candidate.id).await.unwrap()[0].id;
+
+        for _ in 0..15 {
+            let input = payments::PaymentInput {
+                amount_centimes: 100_000,
+                paid_on: "2026-09-05".into(),
+                method_code: "cash".into(),
+                ..Default::default()
+            };
+            let (a, b) = tokio::join!(
+                payments::create(&pool, e, &input),
+                payments::create(&pool, e, &input),
+            );
+            let (paid, _) = (a.unwrap(), b.unwrap());
+            let (x, y) = tokio::join!(
+                payments::reverse(&pool, paid.id, ""),
+                payments::reverse(&pool, paid.id, ""),
+            );
+            assert_eq!(x.is_ok() as u8 + y.is_ok() as u8, 1);
+            let refused = x.err().or(y.err()).unwrap();
+            assert!(matches!(refused, AppError::Validation(..)), "{refused:?}");
+        }
+        assert_eq!(payments::total_for_enrollment(&pool, e).await.unwrap(), 1_500_000);
+    }
 }
 
 #[cfg(test)]

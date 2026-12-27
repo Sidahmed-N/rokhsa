@@ -9,8 +9,9 @@ use crate::error::CommandResult;
 #[tauri::command]
 pub async fn get_receivables(
     state: State<'_, AppState>,
+    query: Option<String>,
 ) -> CommandResult<reports::Receivables> {
-    Ok(reports::receivables(&state.pool).await?)
+    Ok(reports::search_receivables(&state.pool, query.as_deref().unwrap_or("")).await?)
 }
 
 #[tauri::command]

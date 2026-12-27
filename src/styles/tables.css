@@ -42,6 +42,9 @@
   text-align: start;
 }
 
+/* `text-end` alone loses to the rule above, and money headings then sat on the
+   other side of their amounts. */
+.data-table thead th.text-end,
 .data-table thead th:last-child {
   text-align: end;
 }
@@ -69,4 +72,19 @@
     color-mix(in oklch, var(--color-brand-soft) 70%, transparent),
     color-mix(in oklch, var(--color-brand-soft) 35%, transparent)
   );
+}
+
+/* The app's smallest window (1024): with the usual gaps, Créances was wider
+   than its card and its "Encaisser" buttons were cut in half. */
+@media (max-width: 1180px) {
+  .data-table thead th,
+  .data-table tbody td {
+    padding-inline: 0.5rem;
+  }
+  .data-table tr > :first-child {
+    padding-inline-start: 1rem;
+  }
+  .data-table tr > :last-child {
+    padding-inline-end: 1rem;
+  }
 }
